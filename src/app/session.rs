@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use crate::ai::{AiError, GameMaster, MasterReply, TurnContext};
+use crate::ai::{AiError, GameMaster, MasterReply, TurnContext, WorldDraft, WorldRequest};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionState {
@@ -80,6 +80,18 @@ impl Session {
     }
 
     /// Неблокирующий опрос: `None` — Мастер ещё думает.
+    /// Запускает генерацию мира в фоне: UI не ждёт сеть.
+    pub fn spawn_world(
+        master: Arc<dyn GameMaster>,
+        request: WorldRequest,
+    ) -> Receiver<Result<WorldDraft, AiError>> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(master.new_world(&request));
+        });
+        rx
+    }
+
     pub fn poll(&mut self) -> Option<Result<MasterReply, AiError>> {
         let rx = self.rx.as_ref()?;
         match rx.try_recv() {
@@ -117,6 +129,7 @@ mod tests {
             location: "Дорога".to_owned(),
             action: action.to_owned(),
             facts: Vec::new(),
+            context: String::new(),
             lang: Lang::Ru,
         }
     }
@@ -175,9 +188,25 @@ mod tests {
             std::thread::sleep(Duration::from_millis(30));
             Ok(MasterReply {
                 narrative: context.action.clone(),
-                suggested_actions: Vec::new(),
+                ..MasterReply::default()
             })
         }
+    }
+
+    #[test]
+    fn world_generation_runs_in_background() {
+        let rx = Session::spawn_world(
+            Arc::new(FakeMaster::default()),
+            WorldRequest {
+                genre: "тёмное фэнтези".to_owned(),
+                ..WorldRequest::default()
+            },
+        );
+        let draft = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("мир готов")
+            .expect("мир создан");
+        assert_eq!(draft.npcs.len(), 3);
     }
 
     struct BrokenMaster;

@@ -134,6 +134,30 @@ const fn default_arena_height() -> u16 {
     6
 }
 
+/// Короткая запись дневника, которую предлагает Мастер (§2).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DiaryNoteSpec {
+    #[serde(default = "default_diary_kind")]
+    pub kind: DiaryKind,
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+fn default_diary_kind() -> DiaryKind {
+    DiaryKind::Сюжет
+}
+
+impl Default for DiaryNoteSpec {
+    fn default() -> Self {
+        Self {
+            kind: default_diary_kind(),
+            title: String::new(),
+            text: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct StatePatch {
@@ -148,6 +172,7 @@ pub struct StatePatch {
     pub quests_add: Vec<QuestSpec>,
     pub quests_update: Vec<QuestUpdate>,
     pub memory_add: Vec<FactSpec>,
+    pub diary_note: Option<DiaryNoteSpec>,
     pub start_combat: Option<CombatSetup>,
     pub combat_intent: Option<CombatIntent>,
     /// Отыграть очередь врагов по фолбэку: движок сам делает их ходы.
@@ -371,6 +396,21 @@ impl StatePatch {
                 Some(&location),
                 true,
             );
+        }
+
+        if let Some(note) = self.diary_note {
+            let at = state.time();
+            let location = state.location().to_owned();
+            let title = note.title.clone();
+            state.diary_mut().push(
+                at,
+                note.kind,
+                &note.title,
+                &note.text,
+                Some(&location),
+                false,
+            );
+            events.push(SystemEvent::DiaryEntry { title });
         }
 
         for fact in self.memory_add {

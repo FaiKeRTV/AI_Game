@@ -1,46 +1,66 @@
-//! Корневое приложение egui: раскладка панелей, Мастер и бой.
+//! Корневое приложение egui: раскладка панелей, Мастер, новая игра и бой.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use eframe::egui;
 use uuid::Uuid;
 
-use crate::ai::{AiConfig, FakeMaster, GameMaster, TurnContext};
+use crate::ai::{
+    AiConfig, AiError, DiceRequest, FakeMaster, GameMaster, OpenAiClient, OpenAiMaster,
+    TurnContext, WorldDraft, build_context,
+};
 use crate::app::autosave::Autosave;
 use crate::app::demo;
 use crate::app::log::NarrativeLog;
 use crate::app::panels::codex::CodexState;
 use crate::app::panels::input::{InputAction, InputState};
 use crate::app::panels::journal::{JournalAction, JournalState, JournalTab};
+use crate::app::panels::new_game::{NewGameAction, NewGameState};
+use crate::app::panels::settings::{SettingsAction, SettingsState};
 use crate::app::panels::{
-    character, codex, combat, input, inventory, journal, narrative, status_bar, time_panel,
+    character, codex, combat, input, inventory, journal, narrative, new_game, settings, status_bar,
+    time_panel,
 };
 use crate::app::session::Session;
 use crate::app::theme;
 use crate::app::toast::Toasts;
 use crate::domain::patch::StatePatch;
-use crate::domain::{CombatIntent, GameState, Side};
+use crate::domain::{
+    Character, CombatIntent, GameState, Inventory, PatchReject, Side, SystemEvent,
+};
 use crate::i18n::{self, Key, Lang};
 use crate::persistence::AppPaths;
+use crate::rules::checks;
 use crate::rules::codex_match::MatchOptions;
 
 /// Сколько игрового времени стоит один ход.
 const TURN_MINUTES: u64 = 10;
+/// Сколько последних ходов держать в контексте.
+const RECENT_LIMIT: usize = 12;
 
 pub struct AiGameApp {
     lang: Lang,
     state: GameState,
     config: AiConfig,
+    config_path: PathBuf,
+    master: Arc<dyn GameMaster>,
     toasts: Toasts,
     log: NarrativeLog,
     input: InputState,
     journal: JournalState,
     codex: CodexState,
     session: Session,
+    world_rx: Option<Receiver<Result<WorldDraft, AiError>>>,
+    new_game: NewGameState,
+    settings: SettingsState,
     suggestions: Vec<String>,
     autosave: Autosave,
     seen_combat_events: usize,
+    recent_turns: Vec<String>,
+    pending_fact_ids: Vec<Uuid>,
 }
 
 impl AiGameApp {
@@ -48,11 +68,14 @@ impl AiGameApp {
         theme::install(&cc.egui_ctx);
 
         let lang = Lang::Ru;
-        let config = AiConfig::default();
         let paths = AppPaths::discover();
         if let Err(error) = paths.ensure() {
             tracing::warn!(%error, "каталоги приложения не созданы");
         }
+
+        let config_path = paths.config_dir().join("ai.json");
+        let config = AiConfig::load(&config_path);
+        let master = build_master(&config);
         let autosave = Autosave::fs(&paths);
 
         let restored = autosave.load();
@@ -62,15 +85,7 @@ impl AiGameApp {
                 log.push_note(i18n::t(lang, Key::Continue));
                 (state, log, Vec::new())
             }
-            None => {
-                let state = demo::demo_state();
-                let mut log = NarrativeLog::default();
-                let spans = state
-                    .codex()
-                    .find_spans(demo::INTRO, &MatchOptions::default());
-                log.push_master(demo::INTRO, spans);
-                (state, log, demo::suggestions())
-            }
+            None => demo_start(),
         };
 
         let mut toasts = Toasts::default();
@@ -82,16 +97,23 @@ impl AiGameApp {
         Self {
             lang,
             state,
+            settings: SettingsState::new(config.clone()),
             config,
+            config_path,
+            master: Arc::clone(&master),
             toasts,
             log,
             input: InputState::default(),
             journal: JournalState::default(),
             codex: CodexState::default(),
-            session: Session::new(Arc::new(FakeMaster::default()) as Arc<dyn GameMaster>),
+            session: Session::new(master),
+            world_rx: None,
+            new_game: NewGameState::default(),
             suggestions,
             autosave,
             seen_combat_events: 0,
+            recent_turns: Vec::new(),
+            pending_fact_ids: Vec::new(),
         }
     }
 
@@ -123,7 +145,10 @@ impl AiGameApp {
                 }
                 ui.separator();
                 if ui.button(i18n::t(self.lang, Key::NewGame)).clicked() {
-                    self.start_new_game();
+                    self.new_game.open = true;
+                }
+                if ui.button(i18n::t(self.lang, Key::Settings)).clicked() {
+                    self.settings.open_with(&self.config);
                 }
             });
         });
@@ -131,23 +156,55 @@ impl AiGameApp {
     }
 
     /// Заново запускает демо-кампанию и перезаписывает автосохранение.
-    fn start_new_game(&mut self) {
-        self.state = demo::demo_state();
-        self.log = NarrativeLog::default();
-        let spans = self
-            .state
-            .codex()
-            .find_spans(demo::INTRO, &MatchOptions::default());
-        self.log.push_master(demo::INTRO, spans);
-        self.suggestions = demo::suggestions();
+    fn start_demo(&mut self) {
+        let (state, log, suggestions) = demo_start();
+        self.state = state;
+        self.log = log;
+        self.suggestions = suggestions;
+        self.recent_turns.clear();
+        self.pending_fact_ids.clear();
         self.seen_combat_events = 0;
         self.journal.open = false;
         self.codex.open = false;
+        self.new_game.open = false;
         self.input.focus();
         self.autosave_now();
     }
 
-    /// Опрашивает Мастера и переносит ответ в ленту.
+    /// Создаёт кампанию из черновика мира, который вернул Мастер.
+    fn start_from_draft(&mut self, draft: WorldDraft) {
+        let (state, applied, headline) = state_from_draft(draft);
+
+        let mut log = NarrativeLog::default();
+        match applied {
+            Ok(events) => {
+                for event in &events {
+                    log.push_system(self.lang, event);
+                }
+            }
+            Err(rejects) => {
+                for reject in rejects {
+                    log.push_note(reject.to_string());
+                }
+            }
+        }
+        log.push_master(headline, Vec::new());
+
+        self.state = state;
+        self.log = log;
+        self.suggestions.clear();
+        self.recent_turns.clear();
+        self.pending_fact_ids.clear();
+        self.seen_combat_events = 0;
+        self.journal.open = false;
+        self.codex.open = false;
+        self.new_game.open = false;
+        self.new_game.busy = false;
+        self.input.focus();
+        self.autosave_now();
+    }
+
+    /// Опрашивает Мастера и переносит ответ в ленту и состояние.
     fn pump_session(&mut self, ctx: &egui::Context) {
         if !self.session.is_waiting() {
             return;
@@ -166,12 +223,76 @@ impl AiGameApp {
                 self.log.push_master(reply.narrative, spans);
                 self.suggestions = reply.suggested_actions;
                 self.input.focus();
+
+                if let Some(patch) = reply.patch {
+                    self.apply_patch(patch);
+                }
+                for request in &reply.dice_requests {
+                    self.roll_dice(request);
+                }
+
+                for id in std::mem::take(&mut self.pending_fact_ids) {
+                    self.state.memory_mut().touch(id);
+                }
                 self.autosave_now();
             }
             Err(error) => {
                 self.log
                     .push_note(format!("{}: {error}", i18n::t(self.lang, Key::MasterError)));
                 self.toasts.push(i18n::t(self.lang, Key::MasterError));
+            }
+        }
+    }
+
+    /// Бросок проверки: кубы бросает движок, не модель.
+    fn roll_dice(&mut self, request: &DiceRequest) {
+        let modifier = self.state.character().modifier(request.ability);
+        let result = checks::roll_check(self.state.rng_mut(), modifier, request.dc);
+        let verdict = if result.success() {
+            i18n::t(self.lang, Key::DiceSuccess)
+        } else {
+            i18n::t(self.lang, Key::DiceFailure)
+        };
+        self.log.push_note(format!(
+            "{}: {} · d20={} {:+} = {} vs DC {} · {}",
+            i18n::t(self.lang, Key::DiceCheck),
+            request.reason,
+            result.roll,
+            result.modifier,
+            result.total,
+            result.dc,
+            verdict
+        ));
+        self.push_recent(format!("{}: {}", request.reason, verdict));
+    }
+
+    /// Генерация мира идёт в фоне: окно не замирает.
+    fn pump_world(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.world_rx.as_ref() else {
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(50));
+
+        let received = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.world_rx = None;
+                self.new_game.busy = false;
+                return;
+            }
+        };
+        self.world_rx = None;
+        self.new_game.busy = false;
+
+        match received {
+            Ok(draft) => self.start_from_draft(draft),
+            Err(error) => {
+                self.log.push_note(format!(
+                    "{}: {error}",
+                    i18n::t(self.lang, Key::ToastWorldFailed)
+                ));
+                self.toasts.push(i18n::t(self.lang, Key::ToastWorldFailed));
             }
         }
     }
@@ -204,15 +325,32 @@ impl AiGameApp {
 
         self.log.push_player(action.clone());
         self.suggestions.clear();
+        self.push_recent(action.clone());
 
         self.apply_patch(StatePatch {
             time_advance_minutes: Some(TURN_MINUTES),
             ..StatePatch::default()
         });
 
-        let context = turn_context(&self.state, action, self.lang);
-        if self.session.request(context) {
+        let built = build_context(
+            &self.state,
+            &self.recent_turns,
+            self.config.context_budget_chars,
+        );
+        self.pending_fact_ids = built.fact_ids;
+
+        if self
+            .session
+            .request(turn_context(&self.state, action, built.text))
+        {
             ctx.request_repaint();
+        }
+    }
+
+    fn push_recent(&mut self, line: String) {
+        self.recent_turns.push(line);
+        if self.recent_turns.len() > RECENT_LIMIT {
+            self.recent_turns.remove(0);
         }
     }
 
@@ -279,7 +417,7 @@ impl AiGameApp {
         }
     }
 
-    fn journal_and_codex(&mut self, ctx: &egui::Context) {
+    fn windows(&mut self, ctx: &egui::Context) {
         if let Some(action) = journal::show(ctx, &self.state, self.lang, &mut self.journal) {
             match action {
                 JournalAction::OpenCodex(id) => {
@@ -302,21 +440,31 @@ impl AiGameApp {
         if codex_was_open && !self.codex.open {
             self.input.focus();
         }
-    }
-}
 
-/// Снимок для Мастера: локация, действие, факты и язык контента.
-fn turn_context(state: &GameState, action: String, _ui_lang: Lang) -> TurnContext {
-    TurnContext {
-        location: state.location().to_owned(),
-        action,
-        facts: state
-            .memory()
-            .active()
-            .map(|fact| fact.statement().to_owned())
-            .collect(),
-        // Контент мира живёт на своём языке и не переключается вместе с UI.
-        lang: Lang::Ru,
+        if let Some(action) = new_game::show(ctx, self.lang, &mut self.new_game) {
+            match action {
+                NewGameAction::Generate(request) => {
+                    self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
+                    self.new_game.busy = true;
+                }
+                NewGameAction::Demo => self.start_demo(),
+                NewGameAction::Cancel => self.new_game.open = false,
+            }
+        }
+
+        if let Some(SettingsAction::Save(config)) =
+            settings::show(ctx, self.lang, &mut self.settings)
+        {
+            self.config = config;
+            if self.config.save(&self.config_path).is_err() {
+                self.toasts.push(i18n::t(self.lang, Key::ToastSaveFailed));
+            } else {
+                self.toasts
+                    .push(i18n::t(self.lang, Key::ToastSettingsSaved));
+            }
+            self.master = build_master(&self.config);
+            self.session = Session::new(Arc::clone(&self.master));
+        }
     }
 }
 
@@ -324,6 +472,7 @@ impl eframe::App for AiGameApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.toasts.tick();
         self.pump_session(ctx);
+        self.pump_world(ctx);
         self.pump_combat(ctx);
 
         egui::TopBottomPanel::top("header").show(ctx, |ui| self.header(ui));
@@ -399,18 +548,107 @@ impl eframe::App for AiGameApp {
             }
         });
 
-        self.journal_and_codex(ctx);
+        self.windows(ctx);
 
-        if !self.toasts.is_empty() || self.session.is_waiting() {
+        if !self.toasts.is_empty()
+            || self.session.is_waiting()
+            || self.world_rx.is_some()
+            || self.state.encounter().is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
     }
 }
 
+/// Мастер по конфигу: настоящий, если есть ключ или локальный сервер.
+fn build_master(config: &AiConfig) -> Arc<dyn GameMaster> {
+    if !config.is_ready() {
+        return Arc::new(FakeMaster::default());
+    }
+    match OpenAiClient::new(config.clone()) {
+        Ok(client) => Arc::new(OpenAiMaster::new(Arc::new(client), config.clone())),
+        Err(error) => {
+            tracing::warn!(%error, "клиент ИИ не создан, используется фейковый Мастер");
+            Arc::new(FakeMaster::default())
+        }
+    }
+}
+
+/// Снимок для Мастера: локация, действие, факты и готовый контекст.
+fn turn_context(state: &GameState, action: String, context: String) -> TurnContext {
+    TurnContext {
+        location: state.location().to_owned(),
+        action,
+        facts: state
+            .memory()
+            .active()
+            .map(|fact| fact.statement().to_owned())
+            .collect(),
+        context,
+        // Контент мира живёт на своём языке и не переключается вместе с UI.
+        lang: Lang::Ru,
+    }
+}
+
+/// Собирает кампанию из черновика: герой, инвентарь и стартовый патч.
+fn state_from_draft(
+    draft: WorldDraft,
+) -> (
+    GameState,
+    Result<Vec<SystemEvent>, Vec<PatchReject>>,
+    String,
+) {
+    let WorldDraft {
+        name,
+        premise,
+        location,
+        hero_name,
+        stats,
+        max_hp,
+        ac,
+        gold,
+        items,
+        npcs,
+        quests,
+        facts,
+    } = draft;
+
+    let hero = Character::new(hero_name, stats, max_hp, ac)
+        .or_else(|_| Character::new("Странник", [12; 6], 30, 12))
+        .expect("запасной герой всегда валиден");
+    let mut inventory = Inventory::new(60.0);
+    inventory.earn(gold);
+
+    let mut state = GameState::new(hero, inventory).with_seed(11);
+    let patch = StatePatch {
+        location: Some(location),
+        add_items: items,
+        add_npcs: npcs,
+        quests_add: quests,
+        memory_add: facts,
+        ..StatePatch::default()
+    };
+    let applied = state.apply(patch);
+    (state, applied, format!("{name}. {premise}"))
+}
+
+fn demo_start() -> (GameState, NarrativeLog, Vec<String>) {
+    let state = demo::demo_state();
+    let mut log = NarrativeLog::default();
+    let spans = state
+        .codex()
+        .find_spans(demo::INTRO, &MatchOptions::default());
+    log.push_master(demo::INTRO, spans);
+    (state, log, demo::suggestions())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::WorldRequest;
+    use crate::app::session::SessionState;
     use crate::app::text;
+    use crate::domain::journal::QuestStatus;
 
     #[test]
     fn demo_state_is_valid() {
@@ -420,12 +658,17 @@ mod tests {
     }
 
     #[test]
-    fn turn_context_collects_facts_and_location() {
+    fn turn_context_collects_facts_and_context() {
         let state = demo::demo_state();
-        let context = turn_context(&state, "Осмотреться".to_owned(), Lang::En);
+        let context = turn_context(
+            &state,
+            "Осмотреться".to_owned(),
+            "готовый контекст".to_owned(),
+        );
         assert_eq!(context.action, "Осмотреться");
         assert_eq!(context.location, state.location());
         assert!(!context.facts.is_empty(), "факты попадают в контекст");
+        assert_eq!(context.context, "готовый контекст");
         assert_eq!(context.lang, Lang::Ru, "контент мира не переводится");
     }
 
@@ -452,9 +695,54 @@ mod tests {
     }
 
     #[test]
-    fn panels_render_a_frame() {
-        use crate::app::session::SessionState;
+    fn system_events_are_localized_in_log() {
+        let event = SystemEvent::CombatStarted { enemies: 2 };
+        assert_ne!(
+            text::system_event(Lang::Ru, &event),
+            text::system_event(Lang::En, &event)
+        );
+    }
 
+    #[test]
+    fn draft_builds_a_playable_campaign() {
+        let master = FakeMaster::default();
+        let draft = master
+            .new_world(&WorldRequest {
+                genre: "тёмное фэнтези".to_owned(),
+                era: "средневековье".to_owned(),
+                tone: "суровый".to_owned(),
+                content_lang: Lang::Ru,
+            })
+            .expect("мир создан");
+
+        let (state, applied, headline) = state_from_draft(draft);
+        assert!(applied.is_ok(), "стартовый патч валиден");
+        assert!(headline.contains("тёмное фэнтези"));
+        assert_eq!(state.journal().npcs().len(), 3);
+        assert_eq!(state.journal().quests().len(), 2);
+        assert_eq!(state.journal().quests()[0].status(), QuestStatus::Активен);
+        assert_eq!(state.character().name(), "Кейл из Тарна");
+        assert_eq!(state.inventory().gold(), 12);
+        assert!(
+            state.codex().entry("Дорн").is_some(),
+            "NPC попадает в кодекс"
+        );
+    }
+
+    #[test]
+    fn unconfigured_settings_use_fake_master() {
+        let master = build_master(&AiConfig::default());
+        let reply = master
+            .take_turn(&TurnContext {
+                action: "Осмотреться".to_owned(),
+                ..TurnContext::default()
+            })
+            .expect("фейковый Мастер отвечает");
+        assert!(reply.narrative.contains("Фейковый Мастер"));
+    }
+
+    #[test]
+    fn panels_render_a_frame() {
         let state = demo::demo_state();
         let log = NarrativeLog::default();
         let ctx = egui::Context::default();
@@ -467,6 +755,13 @@ mod tests {
             ..CodexState::default()
         };
         let mut input = InputState::default();
+        let mut new_game_state = NewGameState {
+            open: true,
+            genre: "тёмное фэнтези".to_owned(),
+            ..NewGameState::default()
+        };
+        let mut settings_state = SettingsState::new(AiConfig::default());
+        settings_state.open_with(&AiConfig::default());
 
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -486,15 +781,8 @@ mod tests {
                 Lang::Ru,
                 &mut codex_state,
             );
+            let _ = new_game::show(ctx, Lang::Ru, &mut new_game_state);
+            let _ = settings::show(ctx, Lang::Ru, &mut settings_state);
         });
-    }
-
-    #[test]
-    fn system_events_are_localized_in_log() {
-        let event = crate::domain::SystemEvent::CombatStarted { enemies: 2 };
-        assert_ne!(
-            text::system_event(Lang::Ru, &event),
-            text::system_event(Lang::En, &event)
-        );
     }
 }
