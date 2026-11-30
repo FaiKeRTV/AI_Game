@@ -1,0 +1,64 @@
+{
+    // Используйте IntelliSense, чтобы узнать о возможных атрибутах.
+    // Наведите указатель мыши, чтобы просмотреть описания существующих атрибутов.
+    // Для получения дополнительной информации посетите: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug unit tests in library 'ai_game'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test"
+                ]
+            }
+        },
+        {
+            "name": "Debug executable 'AI_Game'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=AI_Game"
+                ]
+            },
+            "args": []
+        },
+        {
+            "name": "Debug unit tests in executable 'AI_Game'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--bin=AI_Game"
+                ]
+            }
+        },
+        {
+            "name": "Debug example 'headless_campaign'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--example=headless_campaign"
+                ]
+            },
+            "args": []
+        },
+        {
+            "name": "Debug unit tests in example 'headless_campaign'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--example=headless_campaign"
+                ]
+            }
+        }
+    ]
+}

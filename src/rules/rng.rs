@@ -89,8 +89,9 @@ impl Rng for FixedRng {
         if hi <= lo {
             return lo;
         }
-        let roll = u32::from(self.roll_d20());
-        lo + roll % (hi - lo)
+        // Скрипт задаёт значение броска, а не индекс: 8 на d8 даёт 8.
+        let value = u32::from(self.values.pop_front().unwrap_or(self.fallback));
+        lo + value.saturating_sub(1) % (hi - lo)
     }
 }
 

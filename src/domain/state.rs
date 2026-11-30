@@ -5,6 +5,7 @@
 
 use super::character::Character;
 use super::codex::Codex;
+use super::combat::Encounter;
 use super::diary::Diary;
 use super::events::SystemEvent;
 use super::inventory::Inventory;
@@ -26,6 +27,7 @@ pub struct GameState {
     diary: Diary,
     memory: Memory,
     codex: Codex,
+    encounter: Option<Encounter>,
     time: GameTime,
     location: String,
     rng: SeededRng,
@@ -41,6 +43,7 @@ impl GameState {
             diary: Diary::default(),
             memory: Memory::default(),
             codex: Codex::default(),
+            encounter: None,
             time: GameTime::start(),
             location: DEFAULT_LOCATION.to_owned(),
             rng: SeededRng::new(0),
@@ -103,6 +106,18 @@ impl GameState {
 
     pub(crate) fn codex_mut(&mut self) -> &mut Codex {
         &mut self.codex
+    }
+
+    pub fn encounter(&self) -> Option<&Encounter> {
+        self.encounter.as_ref()
+    }
+
+    pub(crate) fn take_encounter(&mut self) -> Option<Encounter> {
+        self.encounter.take()
+    }
+
+    pub(crate) fn set_encounter(&mut self, encounter: Encounter) {
+        self.encounter = Some(encounter);
     }
 
     pub fn location(&self) -> &str {

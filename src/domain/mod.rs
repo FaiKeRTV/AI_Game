@@ -5,6 +5,7 @@
 
 pub mod character;
 pub mod codex;
+pub mod combat;
 pub mod diary;
 pub mod events;
 pub mod inventory;
@@ -16,6 +17,10 @@ pub mod time;
 
 pub use character::{Ability, Character, CharacterError};
 pub use codex::{Codex, CodexEntry, CodexError, CodexKind};
+pub use combat::{
+    ActionKind, CombatError, CombatIntent, Combatant, Encounter, Grid, Outcome, Phase, Pos, Side,
+    Terrain,
+};
 pub use diary::{Diary, DiaryEntry, DiaryKind};
 pub use events::SystemEvent;
 pub use inventory::{Inventory, InventoryError, Item};

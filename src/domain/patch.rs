@@ -3,12 +3,23 @@
 //! `apply` работает на клоне состояния: любая отклонённая операция отменяет
 //! весь блок, поэтому атомарность не требует отдельной симуляции.
 
+use std::collections::HashSet;
+
+use uuid::Uuid;
+
+use super::character::Ability;
 use super::codex::CodexKind;
+use super::combat::grid::{MAX_HEIGHT, MAX_WIDTH};
+use super::combat::{
+    CombatError, CombatIntent, Combatant, DEFAULT_SPEED, Encounter, Grid, Outcome, Pos, Side,
+    Terrain,
+};
 use super::diary::DiaryKind;
 use super::events::SystemEvent;
 use super::journal::{Attitude, QuestStatus};
 use super::memory::FactSource;
 use super::state::GameState;
+use crate::rules::Dice;
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemSpec {
@@ -77,6 +88,53 @@ const fn three_u8() -> u8 {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EnemySpec {
+    pub name: String,
+    #[serde(default = "default_enemy_hp")]
+    pub hp: i16,
+    #[serde(default = "default_enemy_ac")]
+    pub ac: u8,
+    #[serde(default)]
+    pub attack_bonus: i8,
+    #[serde(default)]
+    pub damage: Option<String>,
+    #[serde(default = "default_enemy_speed")]
+    pub speed: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CombatSetup {
+    #[serde(default = "default_arena_width")]
+    pub width: u16,
+    #[serde(default = "default_arena_height")]
+    pub height: u16,
+    #[serde(default)]
+    pub enemies: Vec<EnemySpec>,
+    #[serde(default)]
+    pub walls: Vec<Pos>,
+}
+
+const fn default_enemy_hp() -> i16 {
+    7
+}
+
+const fn default_enemy_ac() -> u8 {
+    12
+}
+
+const fn default_enemy_speed() -> u8 {
+    DEFAULT_SPEED
+}
+
+const fn default_arena_width() -> u16 {
+    8
+}
+
+const fn default_arena_height() -> u16 {
+    6
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct StatePatch {
     pub hp_delta: Option<i16>,
@@ -90,6 +148,8 @@ pub struct StatePatch {
     pub quests_add: Vec<QuestSpec>,
     pub quests_update: Vec<QuestUpdate>,
     pub memory_add: Vec<FactSpec>,
+    pub start_combat: Option<CombatSetup>,
+    pub combat_intent: Option<CombatIntent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -102,6 +162,8 @@ pub enum PatchReject {
     Journal(String),
     #[error("память: {0}")]
     Memory(String),
+    #[error("бой: {0}")]
+    Combat(String),
     #[error("локация не может быть пустой")]
     EmptyLocation,
 }
@@ -318,12 +380,166 @@ impl StatePatch {
             }
         }
 
+        if let Some(setup) = self.start_combat {
+            if state.encounter().is_some() {
+                rejects.push(PatchReject::Combat("бой уже идёт".to_owned()));
+            } else if setup.enemies.is_empty() {
+                rejects.push(PatchReject::Combat("в бою нет врагов".to_owned()));
+            } else {
+                let enemy_count = u8::try_from(setup.enemies.len()).unwrap_or(u8::MAX);
+                match build_encounter(state, &setup) {
+                    Ok(encounter) => {
+                        state.set_encounter(encounter);
+                        events.push(SystemEvent::CombatStarted {
+                            enemies: enemy_count,
+                        });
+                        let location = state.location().to_owned();
+                        let at = state.time();
+                        state.diary_mut().push(
+                            at,
+                            DiaryKind::Бой,
+                            "Бой",
+                            "Бой начался",
+                            Some(&location),
+                            true,
+                        );
+                    }
+                    Err(error) => rejects.push(PatchReject::Combat(error.to_string())),
+                }
+            }
+        }
+
+        if let Some(intent) = self.combat_intent {
+            match state.take_encounter() {
+                None => rejects.push(PatchReject::Combat("бой не идёт".to_owned())),
+                Some(mut encounter) => {
+                    let enemy_count = encounter
+                        .combatants()
+                        .iter()
+                        .filter(|combatant| combatant.side() == Side::Враг)
+                        .count();
+                    let result = {
+                        let rng = state.rng_mut();
+                        encounter.execute(intent, &mut *rng)
+                    };
+
+                    match result {
+                        Ok(_) => {
+                            if let Some(outcome) = encounter.outcome() {
+                                let rounds = encounter.round();
+                                let location = state.location().to_owned();
+                                let at = state.time();
+                                match outcome {
+                                    Outcome::Победа => {
+                                        let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
+                                        if let Some(level) = state.character_mut().gain_xp(xp) {
+                                            events.push(SystemEvent::LevelUp { level });
+                                        }
+                                        state.diary_mut().push(
+                                            at,
+                                            DiaryKind::Бой,
+                                            "Бой",
+                                            "Победа",
+                                            Some(&location),
+                                            true,
+                                        );
+                                    }
+                                    Outcome::Поражение => {
+                                        state.diary_mut().push(
+                                            at,
+                                            DiaryKind::Бой,
+                                            "Бой",
+                                            "Поражение",
+                                            Some(&location),
+                                            true,
+                                        );
+                                    }
+                                }
+                                events.push(SystemEvent::CombatEnded { rounds, outcome });
+                            } else {
+                                state.set_encounter(encounter);
+                            }
+                        }
+                        Err(reject) => {
+                            state.set_encounter(encounter);
+                            rejects.push(PatchReject::Combat(reject.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+
         if rejects.is_empty() {
             Ok(AppliedPatch { events })
         } else {
             Err(rejects)
         }
     }
+}
+
+fn build_encounter(state: &mut GameState, setup: &CombatSetup) -> Result<Encounter, CombatError> {
+    let hero = state.character().clone();
+    let width = setup.width.clamp(3, MAX_WIDTH);
+    let height = setup.height.clamp(3, MAX_HEIGHT);
+    let mut grid = Grid::arena(width, height)?;
+    for wall in &setup.walls {
+        if grid.contains(*wall) {
+            grid.set(*wall, Terrain::Стена)?;
+        }
+    }
+
+    let cells = grid.passable_cells();
+    let mut used = HashSet::new();
+    let player_pos = *cells.first().ok_or(CombatError::BadPosition {
+        pos: Pos::new(0, 0),
+    })?;
+    used.insert(player_pos);
+
+    let dexterity = hero.modifier(Ability::Dexterity);
+    let strength = hero.modifier(Ability::Strength);
+    let max_hp = i16::try_from(hero.max_hp()).unwrap_or(i16::MAX);
+    let player = Combatant::new(
+        Uuid::from_u128(1),
+        hero.name(),
+        Side::Игрок,
+        max_hp,
+        hero.ac(),
+        strength.max(dexterity),
+        Dice::new(1, 8, strength)?,
+        DEFAULT_SPEED,
+        player_pos,
+    )
+    .with_initiative_bonus(dexterity)
+    .with_hp(i16::try_from(hero.hp()).unwrap_or(0));
+
+    let mut combatants = vec![player];
+    for (index, enemy) in setup.enemies.iter().enumerate() {
+        let pos = *cells.iter().rev().find(|pos| !used.contains(pos)).ok_or(
+            CombatError::BadPosition {
+                pos: Pos::new(0, 0),
+            },
+        )?;
+        used.insert(pos);
+
+        let damage = match enemy.damage.as_deref() {
+            Some(text) => Dice::parse(text)?,
+            None => Dice::default(),
+        };
+        combatants.push(Combatant::new(
+            Uuid::from_u128(100 + index as u128),
+            enemy.name.clone(),
+            Side::Враг,
+            enemy.hp,
+            enemy.ac,
+            enemy.attack_bonus,
+            damage,
+            enemy.speed,
+            pos,
+        ));
+    }
+
+    let rng = state.rng_mut();
+    Encounter::new(grid, combatants, &mut *rng)
 }
 
 #[cfg(test)]
@@ -336,6 +552,56 @@ mod tests {
     fn state() -> GameState {
         let hero = Character::new("Кейл", [14, 12, 13, 10, 15, 8], 45, 15).expect("валидный герой");
         GameState::new(hero, Inventory::new(20.0)).with_seed(3)
+    }
+
+    #[test]
+    fn combat_starts_and_resolves_through_patch() {
+        let mut state = state();
+        let started = StatePatch {
+            start_combat: Some(CombatSetup {
+                width: 8,
+                height: 5,
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    hp: 1,
+                    ..EnemySpec::default()
+                }],
+                walls: Vec::new(),
+            }),
+            ..StatePatch::default()
+        };
+        let applied = started.apply(&mut state).expect("бой начался");
+        assert!(
+            applied
+                .events
+                .iter()
+                .any(|event| matches!(event, SystemEvent::CombatStarted { enemies: 1 }))
+        );
+        assert!(state.encounter().is_some());
+
+        for _ in 0..60 {
+            let Some(encounter) = state.encounter() else {
+                break;
+            };
+            let Some(actor) = encounter.current().map(|combatant| combatant.id()) else {
+                break;
+            };
+            let intent = crate::rules::combat::ai_fallback::decide(encounter, actor);
+            let step = StatePatch {
+                combat_intent: Some(intent),
+                ..StatePatch::default()
+            };
+            step.apply(&mut state).expect("намерение легально");
+        }
+
+        assert!(state.encounter().is_none(), "бой должен завершиться");
+        assert!(
+            state
+                .diary()
+                .entries()
+                .iter()
+                .any(|entry| entry.title() == "Бой" && entry.text() == "Победа")
+        );
     }
 
     #[test]
