@@ -1,0 +1,210 @@
+//! Корень агрегата: всё состояние кампании и версия схемы сейва.
+//!
+//! Мутация — только через `StatePatch::apply`; остальные мутаторы `pub(crate)`
+//! и нужны самому движку.
+
+use super::character::Character;
+use super::codex::Codex;
+use super::diary::Diary;
+use super::events::SystemEvent;
+use super::inventory::Inventory;
+use super::journal::Journal;
+use super::memory::Memory;
+use super::patch::{PatchReject, StatePatch};
+use super::time::GameTime;
+use crate::rules::SeededRng;
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_LOCATION: &str = "Дорога";
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GameState {
+    schema_version: u32,
+    character: Character,
+    inventory: Inventory,
+    journal: Journal,
+    diary: Diary,
+    memory: Memory,
+    codex: Codex,
+    time: GameTime,
+    location: String,
+    rng: SeededRng,
+}
+
+impl GameState {
+    pub fn new(character: Character, inventory: Inventory) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            character,
+            inventory,
+            journal: Journal::default(),
+            diary: Diary::default(),
+            memory: Memory::default(),
+            codex: Codex::default(),
+            time: GameTime::start(),
+            location: DEFAULT_LOCATION.to_owned(),
+            rng: SeededRng::new(0),
+        }
+    }
+
+    /// Фиксирует сид мира: повторный прогон даёт тот же результат.
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.rng = SeededRng::new(seed);
+        self
+    }
+
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
+    pub fn character(&self) -> &Character {
+        &self.character
+    }
+
+    pub(crate) fn character_mut(&mut self) -> &mut Character {
+        &mut self.character
+    }
+
+    pub fn inventory(&self) -> &Inventory {
+        &self.inventory
+    }
+
+    pub(crate) fn inventory_mut(&mut self) -> &mut Inventory {
+        &mut self.inventory
+    }
+
+    pub fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    pub(crate) fn journal_mut(&mut self) -> &mut Journal {
+        &mut self.journal
+    }
+
+    pub fn diary(&self) -> &Diary {
+        &self.diary
+    }
+
+    pub(crate) fn diary_mut(&mut self) -> &mut Diary {
+        &mut self.diary
+    }
+
+    pub fn memory(&self) -> &Memory {
+        &self.memory
+    }
+
+    pub(crate) fn memory_mut(&mut self) -> &mut Memory {
+        &mut self.memory
+    }
+
+    pub fn codex(&self) -> &Codex {
+        &self.codex
+    }
+
+    pub(crate) fn codex_mut(&mut self) -> &mut Codex {
+        &mut self.codex
+    }
+
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    pub(crate) fn set_location(&mut self, location: impl Into<String>) {
+        self.location = location.into();
+    }
+
+    pub fn time(&self) -> GameTime {
+        self.time
+    }
+
+    pub fn advance_time(&mut self, minutes: u64) {
+        self.time.advance(minutes);
+    }
+
+    pub fn rng_mut(&mut self) -> &mut SeededRng {
+        &mut self.rng
+    }
+
+    /// Единственный путь мутации состояния извне движка.
+    pub fn apply(&mut self, patch: StatePatch) -> Result<Vec<SystemEvent>, Vec<PatchReject>> {
+        patch.apply(self).map(|applied| applied.events)
+    }
+
+    /// Один тик мира: пока двигает только время, симуляции подключаются в фазе 5.
+    pub fn tick(&mut self, minutes: u64) {
+        self.advance_time(minutes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::patch::{FactSpec, QuestSpec};
+    use crate::rules::Rng;
+
+    fn state() -> GameState {
+        let hero = Character::new("Кейл", [14, 12, 13, 10, 15, 8], 45, 15).expect("валидный герой");
+        GameState::new(hero, Inventory::new(30.0))
+    }
+
+    #[test]
+    fn new_state_has_schema_and_start_time() {
+        let state = state();
+        assert_eq!(state.schema_version(), SCHEMA_VERSION);
+        assert_eq!(state.time().day(), 1);
+        assert_eq!(state.time().hour(), 8);
+        assert_eq!(state.character().name(), "Кейл");
+        assert_eq!(state.location(), DEFAULT_LOCATION);
+    }
+
+    #[test]
+    fn tick_advances_time() {
+        let mut state = state();
+        state.tick(24 * 60);
+        assert_eq!(state.time().day(), 2);
+    }
+
+    #[test]
+    fn apply_routes_through_patch() {
+        let mut state = state();
+        state
+            .apply(StatePatch {
+                quests_add: vec![QuestSpec {
+                    title: "Найти ключ".to_owned(),
+                    objectives: vec![],
+                }],
+                ..StatePatch::default()
+            })
+            .expect("патч валиден");
+        assert_eq!(state.journal().quests().len(), 1);
+    }
+
+    #[test]
+    fn state_survives_json_roundtrip() {
+        let mut state = state();
+        state.advance_time(90);
+        state
+            .apply(StatePatch {
+                memory_add: vec![FactSpec {
+                    key: "ключ".to_owned(),
+                    statement: "Ключ найден".to_owned(),
+                    importance: 3,
+                }],
+                ..StatePatch::default()
+            })
+            .expect("патч валиден");
+
+        let json = serde_json::to_string(&state).expect("сериализация");
+        let restored: GameState = serde_json::from_str(&json).expect("десериализация");
+        assert_eq!(restored, state);
+    }
+
+    #[test]
+    fn same_seed_same_state() {
+        let mut first = state().with_seed(9);
+        let mut second = state().with_seed(9);
+        let a: Vec<u8> = (0..8).map(|_| first.rng_mut().roll_d20()).collect();
+        let b: Vec<u8> = (0..8).map(|_| second.rng_mut().roll_d20()).collect();
+        assert_eq!(a, b);
+    }
+}

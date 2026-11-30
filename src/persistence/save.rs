@@ -1,0 +1,154 @@
+//! Файловый репозиторий сейвов: атомарная запись и проверка версии схемы.
+
+use std::path::{Path, PathBuf};
+
+use crate::domain::{GameState, SCHEMA_VERSION};
+
+use super::repository::{SaveError, SaveRepository, SlotId};
+
+#[derive(Clone, Debug)]
+pub struct FsSaveRepository {
+    dir: PathBuf,
+}
+
+impl FsSaveRepository {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn path(&self, slot: SlotId) -> PathBuf {
+        self.dir.join(format!("slot-{}.json", slot.0))
+    }
+}
+
+impl SaveRepository for FsSaveRepository {
+    fn save(&self, slot: SlotId, state: &GameState) -> Result<(), SaveError> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| SaveError::Io(error.to_string()))?;
+
+        let json = serde_json::to_string_pretty(state)
+            .map_err(|error| SaveError::Json(error.to_string()))?;
+
+        let target = self.path(slot);
+        let temp = target.with_extension("json.tmp");
+        std::fs::write(&temp, json).map_err(|error| SaveError::Io(error.to_string()))?;
+
+        // Windows не переименовывает поверх существующего файла.
+        if target.exists() {
+            std::fs::remove_file(&target).map_err(|error| SaveError::Io(error.to_string()))?;
+        }
+        std::fs::rename(&temp, &target).map_err(|error| SaveError::Io(error.to_string()))
+    }
+
+    fn load(&self, slot: SlotId) -> Result<GameState, SaveError> {
+        let path = self.path(slot);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SaveError::Missing(slot));
+            }
+            Err(error) => return Err(SaveError::Io(error.to_string())),
+        };
+        from_save_str(&text)
+    }
+}
+
+/// Разбирает сейв, проверяя `schema_version` и применяя миграции.
+pub fn from_save_str(text: &str) -> Result<GameState, SaveError> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|error| SaveError::Json(error.to_string()))?;
+
+    let found = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0) as u32;
+
+    if found == 0 {
+        return Err(SaveError::Json("в сейве нет schema_version".to_owned()));
+    }
+    if found > SCHEMA_VERSION {
+        return Err(SaveError::UnsupportedVersion {
+            found,
+            supported: SCHEMA_VERSION,
+        });
+    }
+
+    let migrated = migrate(value, found)?;
+    serde_json::from_value(migrated).map_err(|error| SaveError::Json(error.to_string()))
+}
+
+fn migrate(value: serde_json::Value, from: u32) -> Result<serde_json::Value, SaveError> {
+    match from {
+        SCHEMA_VERSION => Ok(value),
+        // Здесь появятся шаги миграции старых версий.
+        other => Err(SaveError::Json(format!(
+            "нет миграции с версии {other} до {SCHEMA_VERSION}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Character, Inventory};
+    use uuid::Uuid;
+
+    fn state() -> GameState {
+        let hero = Character::new("Кейл", [14, 12, 13, 10, 15, 8], 45, 15).expect("валидный герой");
+        GameState::new(hero, Inventory::new(30.0)).with_seed(5)
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ai_game_save_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("временный каталог");
+        dir
+    }
+
+    #[test]
+    fn save_then_load_roundtrip() {
+        let dir = temp_dir();
+        let repo = FsSaveRepository::new(&dir);
+        let original = state();
+
+        repo.save(SlotId(1), &original).expect("сохранение");
+        let restored = repo.load(SlotId(1)).expect("загрузка");
+        assert_eq!(restored, original);
+
+        repo.save(SlotId(1), &original).expect("перезапись слота");
+        std::fs::remove_dir_all(&dir).expect("уборка");
+    }
+
+    #[test]
+    fn missing_slot_is_reported() {
+        let dir = temp_dir();
+        let repo = FsSaveRepository::new(&dir);
+        assert!(matches!(
+            repo.load(SlotId(3)),
+            Err(SaveError::Missing(SlotId(3)))
+        ));
+        std::fs::remove_dir_all(&dir).expect("уборка");
+    }
+
+    #[test]
+    fn newer_schema_is_rejected() {
+        let json = format!(
+            r#"{{"schema_version": {}, "location": "Тарн"}}"#,
+            SCHEMA_VERSION + 1
+        );
+        assert!(matches!(
+            from_save_str(&json),
+            Err(SaveError::UnsupportedVersion { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_schema_version_is_rejected() {
+        assert!(matches!(
+            from_save_str(r#"{"location": "Тарн"}"#),
+            Err(SaveError::Json(_))
+        ));
+    }
+}
