@@ -58,6 +58,13 @@ impl Default for WorldDraft {
     }
 }
 
+/// Итог проверки, который Мастер обязан отыграть отдельным ходом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckOutcome {
+    Success,
+    Failure,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TurnContext {
     pub location: String,
@@ -66,6 +73,9 @@ pub struct TurnContext {
     /// Готовый контекст из `ai::retrieval`; если пуст, берутся `facts`.
     pub context: String,
     pub lang: Lang,
+    /// `Some` — это второй запрос: Мастер отыгрывает последствия проверки,
+    /// новых бросков не заказывает.
+    pub outcome: Option<CheckOutcome>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

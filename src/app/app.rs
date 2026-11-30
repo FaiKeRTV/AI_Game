@@ -9,8 +9,8 @@ use eframe::egui;
 use uuid::Uuid;
 
 use crate::ai::{
-    AiConfig, AiError, DiceRequest, FakeMaster, GameMaster, OpenAiClient, OpenAiMaster,
-    TurnContext, WorldDraft, build_context,
+    AiConfig, AiError, CheckOutcome, DiceRequest, FakeMaster, GameMaster, MasterReply,
+    OpenAiClient, OpenAiMaster, TurnContext, WorldDraft, build_context,
 };
 use crate::app::autosave::Autosave;
 use crate::app::demo;
@@ -61,6 +61,10 @@ pub struct AiGameApp {
     seen_combat_events: usize,
     recent_turns: Vec<String>,
     pending_fact_ids: Vec<Uuid>,
+    /// Второй запрос уже в пути: Мастер отыгрывает последствия проверки.
+    awaiting_outcome: bool,
+    /// Итоги проверок хода `(успех, описание)` — для повтора, если запрос сорвётся.
+    pending_checks: Vec<(bool, String)>,
 }
 
 impl AiGameApp {
@@ -74,7 +78,13 @@ impl AiGameApp {
         }
 
         let config_path = paths.config_dir().join("ai.json");
-        let config = AiConfig::load(&config_path);
+        let mut config = AiConfig::load(&config_path);
+        // Ключ можно не сохранять в файл: на тестах он приходит из окружения.
+        if config.api_key.trim().is_empty()
+            && let Some(key) = AiConfig::api_key_from_env()
+        {
+            config.api_key = key;
+        }
         let master = build_master(&config);
         let autosave = Autosave::fs(&paths);
 
@@ -114,6 +124,8 @@ impl AiGameApp {
             seen_combat_events: 0,
             recent_turns: Vec::new(),
             pending_fact_ids: Vec::new(),
+            awaiting_outcome: false,
+            pending_checks: Vec::new(),
         }
     }
 
@@ -215,27 +227,7 @@ impl AiGameApp {
             return;
         };
         match result {
-            Ok(reply) => {
-                let spans = self
-                    .state
-                    .codex()
-                    .find_spans(&reply.narrative, &MatchOptions::default());
-                self.log.push_master(reply.narrative, spans);
-                self.suggestions = reply.suggested_actions;
-                self.input.focus();
-
-                if let Some(patch) = reply.patch {
-                    self.apply_patch(patch);
-                }
-                for request in &reply.dice_requests {
-                    self.roll_dice(request);
-                }
-
-                for id in std::mem::take(&mut self.pending_fact_ids) {
-                    self.state.memory_mut().touch(id);
-                }
-                self.autosave_now();
-            }
+            Ok(reply) => self.handle_reply(ctx, reply),
             Err(error) => {
                 self.log
                     .push_note(format!("{}: {error}", i18n::t(self.lang, Key::MasterError)));
@@ -244,8 +236,82 @@ impl AiGameApp {
         }
     }
 
+    /// Переносит ответ Мастера в ленту и состояние. Любая проверка сразу
+    /// заказывает второй ход — отыгрыш её последствий, без новых бросков.
+    fn handle_reply(&mut self, ctx: &egui::Context, reply: MasterReply) {
+        let follow_up = self.awaiting_outcome;
+        if follow_up {
+            self.awaiting_outcome = false;
+            self.pending_checks.clear();
+        }
+
+        let spans = self
+            .state
+            .codex()
+            .find_spans(&reply.narrative, &MatchOptions::default());
+        self.log.push_master(reply.narrative, spans);
+        self.suggestions = reply.suggested_actions;
+        self.input.focus();
+
+        if let Some(patch) = reply.patch {
+            self.apply_patch(patch);
+        }
+
+        let mut checks = Vec::new();
+        if !follow_up {
+            for request in &reply.dice_requests {
+                checks.push(self.roll_dice(request));
+            }
+        }
+
+        for id in std::mem::take(&mut self.pending_fact_ids) {
+            self.state.memory_mut().touch(id);
+        }
+        self.autosave_now();
+
+        if !checks.is_empty() {
+            self.pending_checks = checks.clone();
+            self.request_outcome(ctx, &checks);
+        }
+    }
+
+    /// Второй запрос после проверки: Мастер отыгрывает успех или провал.
+    fn request_outcome(&mut self, ctx: &egui::Context, checks: &[(bool, String)]) {
+        let built = build_context(
+            &self.state,
+            &self.recent_turns,
+            self.config.context_budget_chars,
+        );
+        self.pending_fact_ids = built.fact_ids;
+
+        let outcome = if checks.iter().any(|(success, _)| !success) {
+            CheckOutcome::Failure
+        } else {
+            CheckOutcome::Success
+        };
+        let lines = checks
+            .iter()
+            .map(|(success, detail)| {
+                let verdict = if *success {
+                    i18n::t(self.lang, Key::DiceSuccess)
+                } else {
+                    i18n::t(self.lang, Key::DiceFailure)
+                };
+                format!("{detail} · {verdict}")
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+
+        let context = outcome_context(&self.state, lines, built.text, outcome);
+        if self.session.request(context) {
+            self.awaiting_outcome = true;
+            ctx.request_repaint();
+        }
+    }
+
     /// Бросок проверки: кубы бросает движок, не модель.
-    fn roll_dice(&mut self, request: &DiceRequest) {
+    /// Возвращает `(успех, описание)` — по нему заказывается отыгрыш последствий.
+    fn roll_dice(&mut self, request: &DiceRequest) -> (bool, String) {
         let modifier = self.state.character().modifier(request.ability);
         let result = checks::roll_check(self.state.rng_mut(), modifier, request.dc);
         let verdict = if result.success() {
@@ -253,17 +319,16 @@ impl AiGameApp {
         } else {
             i18n::t(self.lang, Key::DiceFailure)
         };
+        let detail = format!(
+            "{} · d20={} {:+} = {} vs DC {}",
+            request.reason, result.roll, result.modifier, result.total, result.dc
+        );
         self.log.push_note(format!(
-            "{}: {} · d20={} {:+} = {} vs DC {} · {}",
-            i18n::t(self.lang, Key::DiceCheck),
-            request.reason,
-            result.roll,
-            result.modifier,
-            result.total,
-            result.dc,
-            verdict
+            "{}: {detail} · {verdict}",
+            i18n::t(self.lang, Key::DiceCheck)
         ));
-        self.push_recent(format!("{}: {}", request.reason, verdict));
+        self.push_recent(format!("{}: {verdict}", request.reason));
+        (result.success(), detail)
     }
 
     /// Генерация мира идёт в фоне: окно не замирает.
@@ -323,6 +388,8 @@ impl AiGameApp {
             return;
         }
 
+        self.awaiting_outcome = false;
+        self.pending_checks.clear();
         self.log.push_player(action.clone());
         self.suggestions.clear();
         self.push_recent(action.clone());
@@ -505,7 +572,10 @@ impl eframe::App for AiGameApp {
         match input_action {
             Some(InputAction::Submit(text)) => self.submit(ctx, text),
             Some(InputAction::Retry) => {
-                if let Some(action) = self.session.state().action().map(str::to_owned) {
+                if self.awaiting_outcome && !self.pending_checks.is_empty() {
+                    let checks = self.pending_checks.clone();
+                    self.request_outcome(ctx, &checks);
+                } else if let Some(action) = self.session.state().action().map(str::to_owned) {
                     self.submit(ctx, action);
                 }
             }
@@ -576,6 +646,25 @@ fn build_master(config: &AiConfig) -> Arc<dyn GameMaster> {
 
 /// Снимок для Мастера: локация, действие, факты и готовый контекст.
 fn turn_context(state: &GameState, action: String, context: String) -> TurnContext {
+    snapshot(state, action, context, None)
+}
+
+/// Запрос последствий: `action` здесь — список проверок с вердиктами.
+fn outcome_context(
+    state: &GameState,
+    checks: String,
+    context: String,
+    outcome: CheckOutcome,
+) -> TurnContext {
+    snapshot(state, checks, context, Some(outcome))
+}
+
+fn snapshot(
+    state: &GameState,
+    action: String,
+    context: String,
+    outcome: Option<CheckOutcome>,
+) -> TurnContext {
     TurnContext {
         location: state.location().to_owned(),
         action,
@@ -587,6 +676,7 @@ fn turn_context(state: &GameState, action: String, context: String) -> TurnConte
         context,
         // Контент мира живёт на своём языке и не переключается вместе с UI.
         lang: Lang::Ru,
+        outcome,
     }
 }
 
@@ -784,5 +874,217 @@ mod tests {
             let _ = new_game::show(ctx, Lang::Ru, &mut new_game_state);
             let _ = settings::show(ctx, Lang::Ru, &mut settings_state);
         });
+    }
+
+    /// Приложение без окна: те же поля, но сохранение в память.
+    fn test_app(master: Arc<dyn GameMaster>) -> AiGameApp {
+        AiGameApp {
+            lang: Lang::Ru,
+            state: demo::demo_state(),
+            config: AiConfig::default(),
+            config_path: PathBuf::from("ai.json"),
+            master: Arc::clone(&master),
+            toasts: Toasts::default(),
+            log: NarrativeLog::default(),
+            input: InputState::default(),
+            journal: JournalState::default(),
+            codex: CodexState::default(),
+            session: Session::new(master),
+            world_rx: None,
+            new_game: NewGameState::default(),
+            settings: SettingsState::new(AiConfig::default()),
+            suggestions: Vec::new(),
+            autosave: Autosave::new(
+                Box::new(crate::persistence::InMemorySaveRepository::new()),
+                crate::app::autosave::AUTOSAVE_SLOT,
+            ),
+            seen_combat_events: 0,
+            recent_turns: Vec::new(),
+            pending_fact_ids: Vec::new(),
+            awaiting_outcome: false,
+            pending_checks: Vec::new(),
+        }
+    }
+
+    struct ScriptedMaster {
+        replies: std::sync::Mutex<std::collections::VecDeque<MasterReply>>,
+        calls: std::sync::atomic::AtomicUsize,
+        seen: std::sync::Mutex<Vec<TurnContext>>,
+    }
+
+    impl ScriptedMaster {
+        fn new(replies: Vec<MasterReply>) -> Self {
+            Self {
+                replies: std::sync::Mutex::new(replies.into()),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                seen: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn last_context(&self) -> TurnContext {
+            self.seen
+                .lock()
+                .expect("контексты")
+                .last()
+                .cloned()
+                .expect("запрос")
+        }
+    }
+
+    impl GameMaster for ScriptedMaster {
+        fn new_world(&self, _request: &WorldRequest) -> Result<WorldDraft, AiError> {
+            Ok(WorldDraft::default())
+        }
+
+        fn take_turn(&self, context: &TurnContext) -> Result<MasterReply, AiError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.seen.lock().expect("контексты").push(context.clone());
+            self.replies
+                .lock()
+                .expect("очередь ответов")
+                .pop_front()
+                .ok_or_else(|| AiError::InvalidResponse("нет заготовленного ответа".to_owned()))
+        }
+    }
+
+    fn wait_session(session: &mut Session) -> MasterReply {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if let Some(result) = session.poll() {
+                return result.expect("Мастер ответил");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("Мастер не ответил за две секунды");
+    }
+
+    fn failed_check() -> DiceRequest {
+        DiceRequest {
+            reason: "Взлом замка".to_owned(),
+            ability: crate::domain::character::Ability::Dexterity,
+            // d20 + модификатор не дотягивается до 30 — провал гарантирован.
+            dc: 30,
+        }
+    }
+
+    #[test]
+    fn failed_check_triggers_a_failure_turn() {
+        let master = Arc::new(ScriptedMaster::new(vec![MasterReply {
+            narrative: "Замок заклинило, и шум привлёк стражу.".to_owned(),
+            // Модель может попросить новую проверку — движок её игнорирует.
+            dice_requests: vec![failed_check()],
+            ..MasterReply::default()
+        }]));
+        let mut app = test_app(Arc::clone(&master) as Arc<dyn GameMaster>);
+        let ctx = egui::Context::default();
+
+        app.handle_reply(
+            &ctx,
+            MasterReply {
+                narrative: "Ты возишься с замком.".to_owned(),
+                dice_requests: vec![failed_check()],
+                ..MasterReply::default()
+            },
+        );
+        assert!(
+            app.awaiting_outcome,
+            "провал заказывает отыгрыш последствий"
+        );
+        assert!(app.session.is_waiting());
+
+        let second = wait_session(&mut app.session);
+        app.handle_reply(&ctx, second);
+
+        assert!(!app.awaiting_outcome);
+        assert!(
+            !app.session.is_waiting(),
+            "цепочка заканчивается одним хвостом"
+        );
+        assert_eq!(master.calls(), 1, "последствия не плодят новых проверок");
+
+        let follow_up = master.last_context();
+        assert_eq!(
+            follow_up.outcome,
+            Some(CheckOutcome::Failure),
+            "второй запрос помечен как провал"
+        );
+        assert!(
+            follow_up.action.contains("Взлом замка"),
+            "Мастер видит, какая проверка провалена"
+        );
+
+        let log: String = app
+            .log
+            .entries()
+            .iter()
+            .map(|entry| entry.text().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(log.contains("стражу"), "нарратив последствий попал в ленту");
+    }
+
+    #[test]
+    fn successful_check_triggers_a_reward_turn() {
+        let master = Arc::new(ScriptedMaster::new(vec![MasterReply {
+            narrative: "В тайнике за замком нашлась связка ключей и горсть монет.".to_owned(),
+            // Модель может попросить новую проверку — движок её игнорирует.
+            dice_requests: vec![failed_check()],
+            ..MasterReply::default()
+        }]));
+        let mut app = test_app(Arc::clone(&master) as Arc<dyn GameMaster>);
+        // Ловкость 20: d20 + 5 всегда выше DC 1.
+        app.state = GameState::new(
+            Character::new("Кейл", [20; 6], 45, 15).expect("герой"),
+            Inventory::new(30.0),
+        )
+        .with_seed(5);
+        let ctx = egui::Context::default();
+
+        app.handle_reply(
+            &ctx,
+            MasterReply {
+                narrative: "Замок поддался.".to_owned(),
+                dice_requests: vec![DiceRequest {
+                    reason: "Взлом замка".to_owned(),
+                    ability: crate::domain::character::Ability::Dexterity,
+                    dc: 1,
+                }],
+                ..MasterReply::default()
+            },
+        );
+
+        assert!(app.awaiting_outcome, "успех тоже требует последствий");
+        assert!(app.session.is_waiting());
+
+        let second = wait_session(&mut app.session);
+        app.handle_reply(&ctx, second);
+
+        assert!(!app.awaiting_outcome);
+        assert!(!app.session.is_waiting());
+        assert_eq!(master.calls(), 1, "награда не плодит новых проверок");
+
+        let follow_up = master.last_context();
+        assert_eq!(
+            follow_up.outcome,
+            Some(CheckOutcome::Success),
+            "второй запрос помечен как успех"
+        );
+        assert!(
+            follow_up.action.contains("Взлом замка"),
+            "Мастер видит, какая проверка удалась"
+        );
+
+        let log: String = app
+            .log
+            .entries()
+            .iter()
+            .map(|entry| entry.text().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(log.contains("связка ключей"), "награда попала в ленту");
     }
 }

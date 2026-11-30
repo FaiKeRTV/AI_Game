@@ -11,9 +11,9 @@ pub mod protocol;
 pub mod retrieval;
 
 pub use client::{ChatClient, ChatRequest, OpenAiClient};
-pub use config::AiConfig;
+pub use config::{AiConfig, GEMINI_BASE_URL, GEMINI_MODEL};
 pub use master::{
-    AiError, DiceRequest, FakeMaster, GameMaster, MasterReply, OpenAiMaster, TurnContext,
-    WorldDraft, WorldRequest,
+    AiError, CheckOutcome, DiceRequest, FakeMaster, GameMaster, MasterReply, OpenAiMaster,
+    TurnContext, WorldDraft, WorldRequest,
 };
 pub use retrieval::{BuiltContext, DEFAULT_BUDGET, build as build_context};

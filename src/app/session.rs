@@ -131,6 +131,7 @@ mod tests {
             facts: Vec::new(),
             context: String::new(),
             lang: Lang::Ru,
+            outcome: None,
         }
     }
 

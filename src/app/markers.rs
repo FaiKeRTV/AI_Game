@@ -27,13 +27,18 @@ pub fn color(kind: CodexKind) -> Color32 {
 }
 
 /// Собирает текст с цветными фрагментами; диапазоны — байтовые смещения.
+///
+/// `max_width` обязателен: у `LayoutJob` по умолчанию ширина `INFINITY`,
+/// поэтому готовый `Galley` не переносится и вылезает за край панели.
 pub fn layout_job(
     text: &str,
     spans: &[TextSpan],
     font_id: FontId,
     text_color: Color32,
+    max_width: f32,
 ) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = max_width;
     let plain = TextFormat {
         font_id: font_id.clone(),
         color: text_color,
@@ -98,12 +103,13 @@ pub fn marked_text(
     lang: Lang,
 ) -> Option<Uuid> {
     if spans.is_empty() {
-        ui.label(text);
+        ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Wrap));
         return None;
     }
 
     let font_id = TextStyle::Body.resolve(ui.style());
-    let job = layout_job(text, spans, font_id, ui.visuals().text_color());
+    let width = ui.available_width().max(1.0);
+    let job = layout_job(text, spans, font_id, ui.visuals().text_color(), width);
     let galley = ui.fonts(|fonts| fonts.layout_job(job));
     let response =
         ui.add(egui::Label::new(egui::WidgetText::Galley(galley.clone())).sense(Sense::click()));
@@ -165,7 +171,7 @@ mod tests {
         let text = "К Дорну";
         let start = text.find("Дорну").expect("имя есть");
         let spans = [span(start, text.len(), 3)];
-        let job = layout_job(text, &spans, FontId::default(), Color32::WHITE);
+        let job = layout_job(text, &spans, FontId::default(), Color32::WHITE, 400.0);
         assert_eq!(job.text, text);
         assert_eq!(job.sections.len(), 2);
         assert_eq!(job.sections[0].byte_range, 0..start);
@@ -177,7 +183,25 @@ mod tests {
     fn broken_ranges_do_not_panic() {
         let text = "Дорн";
         let spans = [span(10, 20, 4), span(1, 99, 5)];
-        let job = layout_job(text, &spans, FontId::default(), Color32::WHITE);
+        let job = layout_job(text, &spans, FontId::default(), Color32::WHITE, 400.0);
         assert_eq!(job.text, text);
+    }
+
+    #[test]
+    fn long_marked_text_wraps_to_the_given_width() {
+        let text = "Дорн долго рассказывает о ключе и о том, почему его нельзя трогать. ".repeat(4);
+        let spans = [span(0, "Дорн".len(), 1)];
+        let ctx = egui::Context::default();
+        let mut rows = 0;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let font_id = TextStyle::Body.resolve(&egui::Style::default());
+            let job = layout_job(&text, &spans, font_id, Color32::WHITE, 160.0);
+            let galley = ctx.fonts(|fonts| fonts.layout_job(job));
+            rows = galley.rows.len();
+        });
+        assert!(
+            rows > 1,
+            "текст с маркерами обязан переноситься по ширине панели, строк: {rows}"
+        );
     }
 }

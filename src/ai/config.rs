@@ -1,6 +1,14 @@
-//! Конфиг OpenAI-совместимого клиента: OpenRouter по умолчанию, Ollama и LM Studio тем же кодом.
+//! Конфиг OpenAI-совместимого клиента: Google Gemini по умолчанию,
+//! OpenRouter, Ollama и LM Studio работают тем же кодом.
 
 use std::path::Path;
+
+/// OpenAI-совместимый шлюз Google Gemini.
+pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+/// Модель, на которой прогоняются тесты.
+pub const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
+/// Переменные окружения, откуда берётся ключ Gemini (в порядке приоритета).
+pub const API_KEY_ENV_VARS: [&str; 3] = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_GAME_API_KEY"];
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AiConfig {
@@ -14,9 +22,9 @@ pub struct AiConfig {
 impl Default for AiConfig {
     fn default() -> Self {
         Self {
-            base_url: "https://openrouter.ai/api/v1".to_owned(),
+            base_url: GEMINI_BASE_URL.to_owned(),
             api_key: String::new(),
-            model: "openai/gpt-4o-mini".to_owned(),
+            model: GEMINI_MODEL.to_owned(),
             temperature: 0.8,
             context_budget_chars: 6000,
         }
@@ -24,6 +32,23 @@ impl Default for AiConfig {
 }
 
 impl AiConfig {
+    /// Пресет Google Gemini с ключом из окружения (`GEMINI_API_KEY`,
+    /// `GOOGLE_API_KEY` или `AI_GAME_API_KEY`).
+    pub fn google_gemini() -> Self {
+        Self {
+            api_key: Self::api_key_from_env().unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
+    /// Первый непустой ключ из переменных окружения.
+    pub fn api_key_from_env() -> Option<String> {
+        API_KEY_ENV_VARS
+            .iter()
+            .find_map(|name| std::env::var(name).ok())
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    }
     /// Локальные серверы (Ollama, LM Studio) не требуют ключа.
     pub fn is_local(&self) -> bool {
         let base = self.base_url.to_ascii_lowercase();
@@ -71,6 +96,37 @@ mod tests {
         let config = AiConfig::default();
         assert!(!config.is_ready());
         assert!(!config.is_local());
+    }
+
+    #[test]
+    fn default_config_targets_google_gemini() {
+        let config = AiConfig::default();
+        assert_eq!(config.base_url, GEMINI_BASE_URL);
+        assert_eq!(config.model, GEMINI_MODEL);
+        assert!(
+            config
+                .base_url
+                .contains("generativelanguage.googleapis.com"),
+            "по умолчанию ходим в Google"
+        );
+    }
+
+    #[test]
+    fn gemini_preset_takes_key_from_environment() {
+        // Изолируем тест от реальных переменных окружения пользователя.
+        for name in API_KEY_ENV_VARS {
+            // SAFETY: тест не читает окружение параллельно с этой записью
+            // и не полагается на прежние значения.
+            unsafe { std::env::remove_var(name) };
+        }
+        unsafe { std::env::set_var("GEMINI_API_KEY", "  gemini-test-key  ") };
+
+        let config = AiConfig::google_gemini();
+        assert_eq!(config.model, GEMINI_MODEL);
+        assert_eq!(config.api_key, "gemini-test-key");
+        assert!(config.is_ready());
+
+        unsafe { std::env::remove_var("GEMINI_API_KEY") };
     }
 
     #[test]

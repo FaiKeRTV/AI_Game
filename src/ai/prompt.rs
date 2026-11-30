@@ -2,7 +2,7 @@
 
 use crate::i18n::Lang;
 
-use super::master::{TurnContext, WorldRequest};
+use super::master::{CheckOutcome, TurnContext, WorldRequest};
 
 const SYSTEM_TEMPLATE: &str = r#"Ты — Мастер настольной ролевой игры. Отвечай только на __LANG__ языке.
 Ты не бросаешь кубы и не считаешь числа: движок сам выполняет проверки, урон и экономику.
@@ -36,16 +36,18 @@ NPC называются каноническими именами из коде
 - запись дневника — одна короткая на ход;
 - событие, меняющее мир надолго, требует memory_add с машинным key;
 - проверку проси через dice_requests, а не описывай её результат;
+- и успех, и провал проверки обязаны иметь последствие в мире: отношение NPC, урон, награда, время или ресурсы;
 - пустые поля можно опускать;
 - никакого текста вне JSON."#;
 
-const WORLD_TEMPLATE: &str = r#"Создай мир для кампании.
+const WORLD_TEMPLATE: &str = r#"Ты создаёшь НОВЫЙ МИР для кампании. Это не ход игры.
+Не описывай действия игрока и НЕ возвращай поля narrative или state_patch.
 Жанр: __GENRE__
 Эпоха: __ERA__
 Тон: __TONE__
 Язык контента: __LANG__
 
-Ответ — ровно один JSON-объект:
+Ответ — ровно один JSON-объект строго с этими полями (никаких других):
 {
   "name": "название мира",
   "premise": "одна фраза о мире",
@@ -60,16 +62,41 @@ const WORLD_TEMPLATE: &str = r#"Создай мир для кампании.
   "quests": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать таверну", "target": 3}]}],
   "facts": [{"key": "начало", "statement": "Кампания началась", "importance": 3}]
 }
-Все числа должны быть правдоподобными для D&D 5e: характеристики 1–20, HP больше нуля."#;
+Все числа должны быть правдоподобными для D&D 5e: характеристики 1–20, HP больше нуля.
+Проверь перед ответом: в объекте есть name, premise, location, hero_name, stats, max_hp, ac, gold, items, npcs, quests, facts."#;
 
-const TURN_TEMPLATE: &str = r#"Локация: __LOCATION__
+const TURN_TEMPLATE: &str = r#"Ты ведёшь ход игры. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
+Локация: __LOCATION__
 Действие игрока: __ACTION__
 
 Контекст кампании:
 __CONTEXT__
 
 Опиши последствия действия. Если нужна проверка — добавь dice_requests.
+Если среди последних ходов есть результат проверки — обязательно отыграй его последствия.
 Если событие меняет мир надолго — добавь memory_add. Ответ — только JSON."#;
+
+const FAILURE_TEMPLATE: &str = r#"Ты описываешь ПОСЛЕДСТВИЯ ПРОВАЛА действия игрока. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
+Локация: __LOCATION__
+Проваленные проверки: __ACTION__
+
+Контекст кампании:
+__CONTEXT__
+
+Опиши, что пошло не так и как отреагировал мир: ухудшение отношения NPC, урон, потеря времени или ресурсов, новая опасность.
+Верни state_patch с конкретными последствиями (hp_delta, gold_delta, time_advance_minutes, memory_add).
+Новых проверок (dice_requests) не запрашивай. Ответ — только JSON."#;
+
+const SUCCESS_TEMPLATE: &str = r#"Ты описываешь ПОСЛЕДСТВИЯ УСПЕХА действия игрока. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
+Локация: __LOCATION__
+Успешные проверки: __ACTION__
+
+Контекст кампании:
+__CONTEXT__
+
+Опиши, что получилось и как изменился мир: найденное, улучшение отношения NPC, продвижение квеста, награда, новая зацепка.
+Верни state_patch с конкретными последствиями (gold_delta, xp_delta, add_items, quests_update, memory_add, add_npcs).
+Новых проверок (dice_requests) не запрашивай. Ответ — только JSON."#;
 
 pub fn system_prompt(content_lang: Lang) -> String {
     SYSTEM_TEMPLATE.replace("__LANG__", language_name(content_lang))
@@ -90,7 +117,12 @@ pub fn turn_prompt(context: &TurnContext, budget: usize) -> String {
         context.context.clone()
     };
 
-    TURN_TEMPLATE
+    let template = match context.outcome {
+        Some(CheckOutcome::Failure) => FAILURE_TEMPLATE,
+        Some(CheckOutcome::Success) => SUCCESS_TEMPLATE,
+        None => TURN_TEMPLATE,
+    };
+    template
         .replace("__LOCATION__", context.location.trim())
         .replace("__ACTION__", context.action.trim())
         .replace("__CONTEXT__", &truncate(&memory, budget))
@@ -168,5 +200,36 @@ mod tests {
             ..TurnContext::default()
         };
         assert!(turn_prompt(&context, 1000).contains("факт один"));
+    }
+
+    #[test]
+    fn failure_prompt_forbids_new_checks() {
+        let context = TurnContext {
+            location: "Подвал".to_owned(),
+            action: "Взлом замка · d20=3 -1 = 2 vs DC 15".to_owned(),
+            outcome: Some(CheckOutcome::Failure),
+            ..TurnContext::default()
+        };
+        let prompt = turn_prompt(&context, 1000);
+        assert!(prompt.contains("ПОСЛЕДСТВИЯ ПРОВАЛА"));
+        assert!(prompt.contains("Взлом замка"));
+        assert!(prompt.contains("не запрашивай"));
+        assert!(!prompt.contains("Действие игрока"));
+    }
+
+    #[test]
+    fn success_prompt_demands_a_reward_and_no_new_checks() {
+        let context = TurnContext {
+            location: "Подвал".to_owned(),
+            action: "Взлом замка · d20=18 +2 = 20 vs DC 15".to_owned(),
+            outcome: Some(CheckOutcome::Success),
+            ..TurnContext::default()
+        };
+        let prompt = turn_prompt(&context, 1000);
+        assert!(prompt.contains("ПОСЛЕДСТВИЯ УСПЕХА"));
+        assert!(prompt.contains("Взлом замка"));
+        assert!(prompt.contains("gold_delta"));
+        assert!(prompt.contains("не запрашивай"));
+        assert!(!prompt.contains("Действие игрока"));
     }
 }

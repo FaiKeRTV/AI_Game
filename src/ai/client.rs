@@ -34,7 +34,10 @@ impl OpenAiClient {
             .map_err(|error| AiError::Network(format!("runtime: {error}")))?;
 
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
+            // Локальные модели с рассуждениями отвечают долго; соединение
+            // при этом должно отваливаться быстро, если сервер не слушает.
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(240))
             .build()
             .map_err(|error| AiError::Network(error.to_string()))?;
 
@@ -46,10 +49,15 @@ impl OpenAiClient {
     }
 
     pub fn endpoint(&self) -> String {
-        format!(
-            "{}/chat/completions",
-            self.config.base_url.trim_end_matches('/')
-        )
+        let base = self.config.base_url.trim_end_matches('/');
+        // `localhost` может резолвиться в IPv6, а локальные серверы часто
+        // слушают только IPv4: для локальных адресов идём напрямую.
+        let base = if self.config.is_local() {
+            base.replace("//localhost", "//127.0.0.1")
+        } else {
+            base.to_owned()
+        };
+        format!("{}/chat/completions", gemini_openai_base(&base))
     }
 
     async fn send(&self, request: &ChatRequest) -> Result<String, AiError> {
@@ -70,7 +78,7 @@ impl OpenAiClient {
         let response = builder
             .send()
             .await
-            .map_err(|error| AiError::Network(error.to_string()))?;
+            .map_err(|error| AiError::Network(describe(&error)))?;
         let status = response.status();
         let text = response
             .text()
@@ -82,6 +90,11 @@ impl OpenAiClient {
                 "HTTP {status}: {}",
                 snippet(&text)
             )));
+        }
+
+        // Диагностика формата ответа: включается переменной окружения.
+        if std::env::var_os("AI_GAME_RAW").is_some() {
+            eprintln!("[ai] raw: {text}");
         }
 
         let value: serde_json::Value = serde_json::from_str(&text)
@@ -109,8 +122,30 @@ impl ChatClient for OpenAiClient {
     }
 }
 
+/// Gemini отдаёт OpenAI-совместимый API по пути `/v1beta/openai`.
+/// Если в настройках указан только `/v1beta`, дописываем `/openai`.
+fn gemini_openai_base(base: &str) -> String {
+    let lower = base.to_ascii_lowercase();
+    if lower.contains("generativelanguage.googleapis.com") && !lower.ends_with("/openai") {
+        return format!("{base}/openai");
+    }
+    base.to_owned()
+}
+
 fn snippet(text: &str) -> String {
     text.chars().take(300).collect()
+}
+
+/// Полная цепочка причин: без неё «error sending request» ничего не говорит.
+fn describe(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 #[cfg(test)]
@@ -126,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_has_no_double_slash() {
+    fn endpoint_has_no_double_slash_and_uses_ipv4_for_localhost() {
         let config = AiConfig {
             base_url: "http://localhost:11434/v1/".to_owned(),
             ..AiConfig::default()
@@ -134,7 +169,42 @@ mod tests {
         let client = OpenAiClient::new(config).expect("клиент создан");
         assert_eq!(
             client.endpoint(),
-            "http://localhost:11434/v1/chat/completions"
+            "http://127.0.0.1:11434/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn default_endpoint_is_google_gemini() {
+        let client = OpenAiClient::new(AiConfig::default()).expect("клиент создан");
+        assert_eq!(
+            client.endpoint(),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+    }
+
+    #[test]
+    fn bare_gemini_version_path_gets_openai_suffix() {
+        let config = AiConfig {
+            base_url: "https://generativelanguage.googleapis.com/v1beta/".to_owned(),
+            ..AiConfig::default()
+        };
+        let client = OpenAiClient::new(config).expect("клиент создан");
+        assert_eq!(
+            client.endpoint(),
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+    }
+
+    #[test]
+    fn other_remote_endpoints_are_kept_as_is() {
+        let config = AiConfig {
+            base_url: "https://openrouter.ai/api/v1".to_owned(),
+            ..AiConfig::default()
+        };
+        let client = OpenAiClient::new(config).expect("клиент создан");
+        assert_eq!(
+            client.endpoint(),
+            "https://openrouter.ai/api/v1/chat/completions"
         );
     }
 
