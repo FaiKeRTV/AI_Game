@@ -150,6 +150,8 @@ pub struct StatePatch {
     pub memory_add: Vec<FactSpec>,
     pub start_combat: Option<CombatSetup>,
     pub combat_intent: Option<CombatIntent>,
+    /// Отыграть очередь врагов по фолбэку: движок сам делает их ходы.
+    pub combat_auto: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -193,6 +195,11 @@ impl StatePatch {
     fn apply_to(self, state: &mut GameState) -> Result<AppliedPatch, Vec<PatchReject>> {
         let mut events = Vec::new();
         let mut rejects = Vec::new();
+
+        // Завершённый бой уже показан игроку: следующий патч его убирает.
+        if state.encounter().is_some_and(Encounter::is_finished) {
+            state.take_encounter();
+        }
 
         if let Some(delta) = self.hp_delta {
             if delta < 0 {
@@ -413,53 +420,13 @@ impl StatePatch {
             match state.take_encounter() {
                 None => rejects.push(PatchReject::Combat("бой не идёт".to_owned())),
                 Some(mut encounter) => {
-                    let enemy_count = encounter
-                        .combatants()
-                        .iter()
-                        .filter(|combatant| combatant.side() == Side::Враг)
-                        .count();
                     let result = {
                         let rng = state.rng_mut();
                         encounter.execute(intent, &mut *rng)
                     };
 
                     match result {
-                        Ok(_) => {
-                            if let Some(outcome) = encounter.outcome() {
-                                let rounds = encounter.round();
-                                let location = state.location().to_owned();
-                                let at = state.time();
-                                match outcome {
-                                    Outcome::Победа => {
-                                        let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
-                                        if let Some(level) = state.character_mut().gain_xp(xp) {
-                                            events.push(SystemEvent::LevelUp { level });
-                                        }
-                                        state.diary_mut().push(
-                                            at,
-                                            DiaryKind::Бой,
-                                            "Бой",
-                                            "Победа",
-                                            Some(&location),
-                                            true,
-                                        );
-                                    }
-                                    Outcome::Поражение => {
-                                        state.diary_mut().push(
-                                            at,
-                                            DiaryKind::Бой,
-                                            "Бой",
-                                            "Поражение",
-                                            Some(&location),
-                                            true,
-                                        );
-                                    }
-                                }
-                                events.push(SystemEvent::CombatEnded { rounds, outcome });
-                            } else {
-                                state.set_encounter(encounter);
-                            }
-                        }
+                        Ok(_) => settle_encounter(state, encounter, &mut events),
                         Err(reject) => {
                             state.set_encounter(encounter);
                             rejects.push(PatchReject::Combat(reject.to_string()));
@@ -469,12 +436,86 @@ impl StatePatch {
             }
         }
 
+        if self.combat_auto
+            && let Some(mut encounter) = state.take_encounter()
+        {
+            let mut steps = 0u16;
+            while !encounter.is_finished()
+                && encounter.current().is_some_and(|c| c.side() == Side::Враг)
+                && steps < MAX_AUTO_STEPS
+            {
+                steps += 1;
+                let turn = {
+                    let rng = state.rng_mut();
+                    encounter.auto_turn(&mut *rng)
+                };
+                if let Err(reject) = turn {
+                    rejects.push(PatchReject::Combat(reject.to_string()));
+                    break;
+                }
+
+                // Фолбэк может не завершить ход сам — двигаем очередь вручную.
+                if !encounter.is_finished()
+                    && let Some(actor) = encounter.current().map(Combatant::id)
+                {
+                    let rng = state.rng_mut();
+                    if let Err(reject) = encounter.execute(CombatIntent::end_turn(actor), &mut *rng)
+                    {
+                        rejects.push(PatchReject::Combat(reject.to_string()));
+                        break;
+                    }
+                }
+            }
+            settle_encounter(state, encounter, &mut events);
+        }
+
         if rejects.is_empty() {
             Ok(AppliedPatch { events })
         } else {
             Err(rejects)
         }
     }
+}
+
+/// Сколько ходов врагов отыграть за один патч, чтобы не зациклиться.
+const MAX_AUTO_STEPS: u16 = 64;
+
+/// Закрывает бой: опыт, дневник и событие; завершённый `Encounter` остаётся
+/// в состоянии, чтобы UI показал итог и боевой лог.
+fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Vec<SystemEvent>) {
+    if let Some(outcome) = encounter.outcome() {
+        let rounds = encounter.round();
+        let enemy_count = encounter
+            .combatants()
+            .iter()
+            .filter(|combatant| combatant.side() == Side::Враг)
+            .count();
+        let location = state.location().to_owned();
+        let at = state.time();
+        match outcome {
+            Outcome::Победа => {
+                let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
+                if let Some(level) = state.character_mut().gain_xp(xp) {
+                    events.push(SystemEvent::LevelUp { level });
+                }
+                state
+                    .diary_mut()
+                    .push(at, DiaryKind::Бой, "Бой", "Победа", Some(&location), true);
+            }
+            Outcome::Поражение => {
+                state.diary_mut().push(
+                    at,
+                    DiaryKind::Бой,
+                    "Бой",
+                    "Поражение",
+                    Some(&location),
+                    true,
+                );
+            }
+        }
+        events.push(SystemEvent::CombatEnded { rounds, outcome });
+    }
+    state.set_encounter(encounter);
 }
 
 fn build_encounter(state: &mut GameState, setup: &CombatSetup) -> Result<Encounter, CombatError> {
@@ -583,6 +624,9 @@ mod tests {
             let Some(encounter) = state.encounter() else {
                 break;
             };
+            if encounter.is_finished() {
+                break;
+            }
             let Some(actor) = encounter.current().map(|combatant| combatant.id()) else {
                 break;
             };
@@ -594,13 +638,56 @@ mod tests {
             step.apply(&mut state).expect("намерение легально");
         }
 
-        assert!(state.encounter().is_none(), "бой должен завершиться");
+        let encounter = state.encounter().expect("завершённый бой остаётся для UI");
+        assert!(encounter.is_finished(), "бой должен завершиться");
+        assert_eq!(encounter.outcome(), Some(Outcome::Победа));
         assert!(
             state
                 .diary()
                 .entries()
                 .iter()
                 .any(|entry| entry.title() == "Бой" && entry.text() == "Победа")
+        );
+
+        // Следующий патч убирает завершённый бой из состояния.
+        StatePatch::default()
+            .apply(&mut state)
+            .expect("пустой патч валиден");
+        assert!(state.encounter().is_none(), "бой убирается после показа");
+    }
+
+    #[test]
+    fn combat_auto_plays_enemy_turns() {
+        let mut state = state();
+        StatePatch {
+            start_combat: Some(CombatSetup {
+                width: 8,
+                height: 5,
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    hp: 1,
+                    ..EnemySpec::default()
+                }],
+                walls: Vec::new(),
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой начался");
+
+        // Один патч отыгрывает очередь врагов до хода игрока или до исхода.
+        StatePatch {
+            combat_auto: true,
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("ход врагов легален");
+
+        let encounter = state.encounter().expect("бой на месте");
+        let current = encounter.current().map(|c| c.side());
+        assert!(
+            encounter.is_finished() || current == Some(Side::Игрок),
+            "после автобоя очередь возвращается игроку"
         );
     }
 
