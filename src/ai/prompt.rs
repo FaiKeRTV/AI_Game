@@ -9,6 +9,16 @@ const SYSTEM_TEMPLATE: &str = r#"Ты — Мастер настольной ро
 Опирайся только на переданные факты и не придумывай события, которых нет в контексте.
 Нарратив — 2–5 предложений, без разметки ссылок и uuid.
 NPC называются каноническими именами из кодекса; новые заводятся через add_npcs.
+Не придумывай снаряжение, предметы и заклинания: у героя есть только то,
+что перечислено в инвентаре и известных силах. Если чего-то нет — герой
+действует без этого. Новую силу он получает только через learn_power,
+и лишь тогда, когда действительно изучил её в этой сцене.
+Не анонсируй события, которые не фиксируешь: если в тексте кто-то приближается,
+готовится нападение или обещан визит — в этом же ответе добавь add_npcs,
+memory_add или start_combat. Не оставляй обещаний «на потом».
+Если в «Последних ходах» уже есть обещание (силуэты путников, шаги за дверью),
+этот ход обязан его отыграть: путники приходят, нападение случается или
+объясняется, почему ожидание ничего не дало.
 
 Ответ — ровно один JSON-объект по схеме:
 {
@@ -24,17 +34,24 @@ NPC называются каноническими именами из коде
     "add_npcs": [{"name": "Марта", "role": "трактирщица", "attitude": "friendly"}],
     "quests_add": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать подвал", "target": 1}]}],
     "quests_update": [{"title": "Найти ключ", "status": "completed", "objectives_update": [{"text": "Обыскать подвал", "current": 1}]}],
-    "memory_add": [{"key": "ключ найден", "statement": "Ключ найден в подвале", "importance": 4}]
+    "memory_add": [{"key": "ключ найден", "statement": "Ключ найден в подвале", "importance": 4}],
+    "learn_power": [{"name": "Ледяная игла", "damage_kind": "cold", "description": "Ледяной снаряд пробивает броню"}]
   },
-  "diary_note": {"kind": "Находка", "title": "Ключ", "text": "Ключ найден."},
+  "diary_note": {"kind": "Находка", "title": "Ключ", "text": "Ключ найден.", "importance": 4},
   "dice_requests": [{"reason": "Взлом замка", "ability": "dexterity", "dc": 13}],
   "start_combat": null,
   "suggested_actions": ["Осмотреть сундук"]
 }
 
 Правила:
-- запись дневника — одна короткая на ход;
+- diary_note — только значимые события: легендарный предмет, сильный враг, новый город,
+  значимая личность, поворот сюжета. importance 4–5; обычные бои, мелкие находки
+  и рутину не записывай;
 - событие, меняющее мир надолго, требует memory_add с машинным key;
+- новую силу герой получает только через learn_power: без записи он её не знает
+  и не может применить; damage_kind — fire, cold, lightning, poison, radiant,
+  dark, bludgeoning, slashing или piercing; description — одна фраза о том,
+  что сила делает, она попадает в книгу заклинаний;
 - проверку проси через dice_requests, а не описывай её результат;
 - и успех, и провал проверки обязаны иметь последствие в мире: отношение NPC, урон, награда, время или ресурсы;
 - пустые поля можно опускать;
@@ -68,17 +85,20 @@ const WORLD_TEMPLATE: &str = r#"Ты создаёшь НОВЫЙ МИР для �
 const TURN_TEMPLATE: &str = r#"Ты ведёшь ход игры. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
 Локация: __LOCATION__
 Действие игрока: __ACTION__
+Инвентарь и силы героя: __INVENTORY__
 
 Контекст кампании:
 __CONTEXT__
 
 Опиши последствия действия. Если нужна проверка — добавь dice_requests.
 Если среди последних ходов есть результат проверки — обязательно отыграй его последствия.
+Если в последних ходах было обещано событие — отыграй его, а не повторяй анонс.
 Если событие меняет мир надолго — добавь memory_add. Ответ — только JSON."#;
 
 const FAILURE_TEMPLATE: &str = r#"Ты описываешь ПОСЛЕДСТВИЯ ПРОВАЛА действия игрока. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
 Локация: __LOCATION__
 Проваленные проверки: __ACTION__
+Инвентарь и силы героя: __INVENTORY__
 
 Контекст кампании:
 __CONTEXT__
@@ -90,6 +110,7 @@ __CONTEXT__
 const SUCCESS_TEMPLATE: &str = r#"Ты описываешь ПОСЛЕДСТВИЯ УСПЕХА действия игрока. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
 Локация: __LOCATION__
 Успешные проверки: __ACTION__
+Инвентарь и силы героя: __INVENTORY__
 
 Контекст кампании:
 __CONTEXT__
@@ -111,6 +132,10 @@ pub fn world_prompt(request: &WorldRequest) -> String {
 }
 
 pub fn turn_prompt(context: &TurnContext, budget: usize) -> String {
+    if let Some(facts) = &context.combat {
+        return combat_narration_prompt(facts, &context.location, &context.inventory);
+    }
+
     let memory = if context.context.trim().is_empty() {
         context.facts.join("\n")
     } else {
@@ -122,10 +147,71 @@ pub fn turn_prompt(context: &TurnContext, budget: usize) -> String {
         Some(CheckOutcome::Success) => SUCCESS_TEMPLATE,
         None => TURN_TEMPLATE,
     };
+    let inventory = if context.inventory.is_empty() {
+        "пусто".to_owned()
+    } else {
+        context.inventory.join(", ")
+    };
+
     template
         .replace("__LOCATION__", context.location.trim())
         .replace("__ACTION__", context.action.trim())
+        .replace("__INVENTORY__", &inventory)
         .replace("__CONTEXT__", &truncate(&memory, budget))
+}
+
+const COMBAT_PROPOSAL_TEMPLATE: &str = r#"Ты классифицируешь действие игрока в бою. НЕ считай DC, урон и модификаторы.
+Доступные ресурсы: __RESOURCES__
+Сцена: __SCENE__
+Действие игрока: __ACTION__
+
+Ответ — ровно один JSON-объект:
+{
+  "combat_proposal": {
+    "kind": "attack | aimed | grapple | shove | defend | approach | retreat | use_item | cast | talk | improvise",
+    "target": "имя цели или null",
+    "ability": "strength | dexterity | constitution | intelligence | wisdom | charisma",
+    "zone": "head | hand | leg | body (только для aimed)",
+    "resource": {"kind": "item | spell | scene", "name": "..."} или null,
+    "goal": "краткое описание замысла"
+  }
+}
+Запрещено: dc, damage, modifiers, новые предметы и силы."#;
+
+const COMBAT_NARRATION_TEMPLATE: &str = r#"Ты описываешь уже посчитанный результат действия в бою.
+Факты движка: __FACTS__
+Сцена: __SCENE__
+Инвентарь героя: __INVENTORY__
+
+Опиши сцену боя в 2–5 предложениях: кто что сделал, как это выглядело и как
+отреагировали враги. Не меняй числа, не добавляй урон, смерти и новые проверки.
+Не называй оружие, предметы и заклинания, которых нет в инвентаре.
+Ответ — только JSON: {"narrative": "текст", "diary_note": null}"#;
+
+/// Фаза 1: свободный текст → структурированное намерение без чисел.
+pub fn combat_proposal_prompt(action: &str, resources: &[String], scene: &str) -> String {
+    let resources = if resources.is_empty() {
+        "нет".to_owned()
+    } else {
+        resources.join(", ")
+    };
+    COMBAT_PROPOSAL_TEMPLATE
+        .replace("__RESOURCES__", &resources)
+        .replace("__SCENE__", scene.trim())
+        .replace("__ACTION__", action.trim())
+}
+
+/// Фаза 2: факты движка → нарратив без права менять механику.
+pub fn combat_narration_prompt(facts: &str, scene: &str, inventory: &[String]) -> String {
+    let inventory = if inventory.is_empty() {
+        "пусто".to_owned()
+    } else {
+        inventory.join(", ")
+    };
+    COMBAT_NARRATION_TEMPLATE
+        .replace("__FACTS__", facts.trim())
+        .replace("__SCENE__", scene.trim())
+        .replace("__INVENTORY__", &inventory)
 }
 
 /// Текст повторного запроса: один шанс исправить формат.
@@ -189,6 +275,28 @@ mod tests {
         assert!(prompt.contains("Подвал"));
         assert!(prompt.contains("Взломать замок"));
         assert!(!prompt.contains(&"а".repeat(101)));
+    }
+
+    #[test]
+    fn combat_prompts_split_intent_and_narration() {
+        let proposal = combat_proposal_prompt(
+            "срубить голову вожаку",
+            &["Ржавый топор ×1".to_owned(), "Огненный шар".to_owned()],
+            "Кузница · сумрак",
+        );
+        assert!(proposal.contains("Ржавый топор"));
+        assert!(proposal.contains("срубить голову"));
+        assert!(proposal.contains("combat_proposal"));
+        assert!(!proposal.contains("__ACTION__"));
+
+        let narration = combat_narration_prompt(
+            "d20 12 +3 −6 = 9 vs 16 — провал",
+            "Кузница",
+            &["Ключ ×1".to_owned()],
+        );
+        assert!(narration.contains("9 vs 16"));
+        assert!(narration.contains("Ключ"));
+        assert!(narration.contains("narrative"));
     }
 
     #[test]

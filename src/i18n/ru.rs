@@ -21,6 +21,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::Continue => "Продолжить",
         Key::Quit => "Выход",
         Key::PanelCharacter => "Характеристики",
+        Key::PanelPowers => "Силы",
         Key::Conditions => "Состояния",
         Key::PanelInventory => "Инвентарь",
         Key::PanelTime => "Время",
@@ -51,6 +52,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::MasterError => "Мастер недоступен",
         Key::Suggested => "Подсказки",
         Key::EmptyLog => "Пока тихо. Напишите первое действие.",
+        Key::EarlierTurns => "Ранее в кампании:",
         Key::CombatRound => "Раунд",
         Key::CombatCurrent => "Ходит",
         Key::CombatPlayerTurn => "Ваш ход",
@@ -65,9 +67,12 @@ pub fn tr(key: Key) -> &'static str {
         Key::CombatEndTurn => "Завершить ход",
         Key::CombatVictory => "Победа",
         Key::CombatDefeat => "Поражение",
+        Key::CombatFled => "Бегство",
         Key::CombatFinished => "Бой завершён",
         Key::CombatNoEncounter => "Боя нет",
-        Key::CombatHint => "Клик по подсвеченной клетке — движение, по врагу рядом — атака.",
+        Key::CombatHint => {
+            "Опишите действие словами: «ударить гоблина в колено», «отступить», «использовать зелье»."
+        }
         Key::CombatEnemies => "Врагов",
         Key::EventAttack => "Атака",
         Key::EventHit => "попадание",
@@ -83,6 +88,13 @@ pub fn tr(key: Key) -> &'static str {
         Key::JournalNpcs => "Знакомые",
         Key::JournalDiary => "Дневник",
         Key::JournalCodex => "Кодекс",
+        Key::JournalChronicle => "Хроника",
+        Key::SpellbookWindow => "Книга заклинаний",
+        Key::SpellbookEmpty => "Герой пока не знает ни одной силы.",
+        Key::SpellbookHint => {
+            "Здесь хранятся изученные заклинания и приёмы. В бою опишите действие словами: «применить название»."
+        }
+        Key::SpellbookDamage => "Тип урона",
         Key::QuestActive => "активен",
         Key::QuestDone => "завершён",
         Key::QuestFailed => "провален",
@@ -93,6 +105,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::NoQuests => "Квестов пока нет.",
         Key::NoNpcs => "Знакомств пока нет.",
         Key::NoDiary => "Дневник пуст.",
+        Key::NoChronicle => "Хроника пока пуста.",
         Key::ObjectiveProgress => "Подцель",
         Key::CodexBook => "Кодекс",
         Key::CodexSearch => "Поиск",
@@ -122,6 +135,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::EventNpcMet => "Знакомство",
         Key::EventLevelUp => "Новый уровень",
         Key::EventFactRecorded => "Запомнено",
+        Key::EventPowerLearned => "Изучена сила",
         Key::EventDiaryEntry => "Запись в дневнике",
         Key::EventCombatStarted => "Бой начался",
         Key::EventCombatEnded => "Бой окончен",

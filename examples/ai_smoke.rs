@@ -102,6 +102,13 @@ fn main() {
             .active()
             .map(|fact| fact.statement().to_owned())
             .collect(),
+        inventory: state
+            .inventory()
+            .items()
+            .iter()
+            .map(|item| format!("{} ×{}", item.name(), item.qty()))
+            .collect(),
+        combat: None,
         context: built.text,
         lang: Lang::Ru,
         outcome: None,

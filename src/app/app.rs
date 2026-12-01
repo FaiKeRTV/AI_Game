@@ -18,18 +18,19 @@ use crate::app::log::NarrativeLog;
 use crate::app::panels::codex::CodexState;
 use crate::app::panels::input::{InputAction, InputState};
 use crate::app::panels::journal::{JournalAction, JournalState, JournalTab};
+use crate::app::panels::spellbook::SpellbookState;
 use crate::app::panels::new_game::{NewGameAction, NewGameState};
 use crate::app::panels::settings::{SettingsAction, SettingsState};
 use crate::app::panels::{
-    character, codex, combat, input, inventory, journal, narrative, new_game, settings, status_bar,
-    time_panel,
+    character, codex, combat, input, inventory, journal, narrative, new_game, settings, spellbook,
+    status_bar, time_panel,
 };
 use crate::app::session::Session;
 use crate::app::theme;
 use crate::app::toast::Toasts;
 use crate::domain::patch::StatePatch;
 use crate::domain::{
-    Character, CombatIntent, GameState, Inventory, PatchReject, Side, SystemEvent,
+    ActionProposal, Character, GameState, Inventory, PatchReject, Side, SystemEvent, TurnRole,
 };
 use crate::i18n::{self, Key, Lang};
 use crate::persistence::AppPaths;
@@ -40,6 +41,8 @@ use crate::rules::codex_match::MatchOptions;
 const TURN_MINUTES: u64 = 10;
 /// Сколько последних ходов держать в контексте.
 const RECENT_LIMIT: usize = 12;
+/// Сколько ходов игрока поднимать в повествование при запуске.
+const RESTORED_TURNS: usize = 10;
 
 pub struct AiGameApp {
     lang: Lang,
@@ -51,6 +54,7 @@ pub struct AiGameApp {
     log: NarrativeLog,
     input: InputState,
     journal: JournalState,
+    spellbook: SpellbookState,
     codex: CodexState,
     session: Session,
     world_rx: Option<Receiver<Result<WorldDraft, AiError>>>,
@@ -89,13 +93,15 @@ impl AiGameApp {
         let autosave = Autosave::fs(&paths);
 
         let restored = autosave.load();
-        let (state, log, suggestions) = match restored {
+        let (state, log, suggestions, recent_turns) = match restored {
             Some(state) => {
-                let mut log = NarrativeLog::default();
-                log.push_note(i18n::t(lang, Key::Continue));
-                (state, log, Vec::new())
+                let (log, recent) = restore_history(&state, lang);
+                (state, log, Vec::new(), recent)
             }
-            None => demo_start(),
+            None => {
+                let (state, log, suggestions) = demo_start();
+                (state, log, suggestions, Vec::new())
+            }
         };
 
         let mut toasts = Toasts::default();
@@ -115,6 +121,7 @@ impl AiGameApp {
             log,
             input: InputState::default(),
             journal: JournalState::default(),
+            spellbook: SpellbookState::default(),
             codex: CodexState::default(),
             session: Session::new(master),
             world_rx: None,
@@ -122,7 +129,7 @@ impl AiGameApp {
             suggestions,
             autosave,
             seen_combat_events: 0,
-            recent_turns: Vec::new(),
+            recent_turns,
             pending_fact_ids: Vec::new(),
             awaiting_outcome: false,
             pending_checks: Vec::new(),
@@ -249,7 +256,14 @@ impl AiGameApp {
             .state
             .codex()
             .find_spans(&reply.narrative, &MatchOptions::default());
+        // Мастер должен помнить, что сам пообещал: иначе «путники вдали»
+        // не появятся никогда. Кладём его текст в последние ходы.
+        let recent = recent_line("Мастер: ", &reply.narrative);
+        self.state.record_reply(&reply.narrative);
         self.log.push_master(reply.narrative, spans);
+        if !recent.is_empty() {
+            self.push_recent(recent);
+        }
         self.suggestions = reply.suggested_actions;
         self.input.focus();
 
@@ -384,13 +398,25 @@ impl AiGameApp {
 
     fn submit(&mut self, ctx: &egui::Context, action: String) {
         let action = action.trim().to_owned();
-        if action.is_empty() || self.session.is_waiting() {
+        if action.is_empty() {
+            return;
+        }
+
+        // В бою ход целиком принадлежит движку: ИИ не описывает механику
+        // и не может добавить герою снаряжение, которого у него нет.
+        if self.state.encounter().is_some() {
+            self.submit_combat(ctx, action);
+            return;
+        }
+
+        if self.session.is_waiting() {
             return;
         }
 
         self.awaiting_outcome = false;
         self.pending_checks.clear();
         self.log.push_player(action.clone());
+        self.state.record_action(&action);
         self.suggestions.clear();
         self.push_recent(action.clone());
 
@@ -421,12 +447,97 @@ impl AiGameApp {
         }
     }
 
-    fn apply_combat(&mut self, intent: CombatIntent) {
+    /// Разбирает свободный текст в намерение, применяет его, отыгрывает
+    /// ответ врагов и заказывает Мастеру описание сцены.
+    fn submit_combat(&mut self, ctx: &egui::Context, action: String) {
+        let prepared = self.state.encounter().and_then(|encounter| {
+            if encounter.is_finished() || encounter.action_used() {
+                return None;
+            }
+            let player = encounter
+                .combatants()
+                .iter()
+                .find(|c| c.side() == Side::Игрок && c.is_alive())?;
+            if encounter.current().map(|c| c.id()) != Some(player.id()) {
+                return None;
+            }
+            let proposal = crate::rules::combat::parse::parse(&action, player.id(), encounter);
+            Some((player.id(), proposal, encounter.log().len()))
+        });
+
+        let Some((player_id, proposal, from)) = prepared else {
+            return;
+        };
+
+        self.state.record_action(&action);
+        self.log.push_player(action);
         self.apply_patch(StatePatch {
-            combat_intent: Some(intent),
+            combat_proposal: Some(proposal),
             ..StatePatch::default()
         });
         self.sync_combat_log();
+
+        let acted = self
+            .state
+            .encounter()
+            .is_some_and(|encounter| encounter.action_used() && !encounter.is_finished());
+        if acted {
+            self.apply_patch(StatePatch {
+                combat_proposal: Some(ActionProposal::end_turn(player_id)),
+                ..StatePatch::default()
+            });
+            // Ответ врагов отыгрывается сразу, чтобы Мастер описал весь обмен.
+            self.apply_patch(StatePatch {
+                combat_auto: true,
+                ..StatePatch::default()
+            });
+            self.sync_combat_log();
+        }
+
+        self.request_combat_narration(ctx, from);
+        ctx.request_repaint();
+    }
+
+    /// Просит Мастера описать уже посчитанные события боя.
+    fn request_combat_narration(&mut self, ctx: &egui::Context, from: usize) {
+        if self.session.is_waiting() {
+            return;
+        }
+
+        let facts = {
+            let Some(encounter) = self.state.encounter() else {
+                return;
+            };
+            let events = encounter.log();
+            if from >= events.len() {
+                return;
+            }
+            let names: Vec<(Uuid, String)> = encounter
+                .combatants()
+                .iter()
+                .map(|combatant| (combatant.id(), combatant.name().to_owned()))
+                .collect();
+            let name_of = |id: Uuid| {
+                names
+                    .iter()
+                    .find(|(combatant, _)| *combatant == id)
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or_default()
+            };
+            events[from..]
+                .iter()
+                .map(|event| crate::app::text::combat_event(self.lang, event, &name_of))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        if facts.trim().is_empty() {
+            return;
+        }
+
+        if self.session.request(combat_context(&self.state, facts)) {
+            ctx.request_repaint();
+        }
     }
 
     fn apply_patch(&mut self, patch: StatePatch) {
@@ -485,6 +596,8 @@ impl AiGameApp {
     }
 
     fn windows(&mut self, ctx: &egui::Context) {
+        spellbook::show(ctx, &self.state, self.lang, &mut self.spellbook);
+
         if let Some(action) = journal::show(ctx, &self.state, self.lang, &mut self.journal) {
             match action {
                 JournalAction::OpenCodex(id) => {
@@ -544,13 +657,16 @@ impl eframe::App for AiGameApp {
 
         egui::TopBottomPanel::top("header").show(ctx, |ui| self.header(ui));
 
-        let mut open_journal = false;
+        let mut bar_action = status_bar::StatusBarAction::default();
         egui::TopBottomPanel::top("status_bar").show(ctx, |ui| {
-            open_journal = status_bar::show(ui, &self.state, self.lang);
+            bar_action = status_bar::show(ui, &self.state, self.lang);
         });
-        if open_journal {
+        if bar_action.journal {
             self.journal.open = true;
             self.journal.tab = JournalTab::Quests;
+        }
+        if bar_action.spellbook {
+            self.spellbook.open = true;
         }
 
         egui::TopBottomPanel::bottom("toasts").show(ctx, |ui| {
@@ -585,12 +701,9 @@ impl eframe::App for AiGameApp {
         if self.state.encounter().is_some() {
             egui::TopBottomPanel::bottom("combat")
                 .resizable(true)
-                .default_height(340.0)
+                .default_height(300.0)
                 .show(ctx, |ui| {
-                    let intent = combat::show(ui, &self.state, self.lang);
-                    if let Some(intent) = intent {
-                        self.apply_combat(intent);
-                    }
+                    combat::show(ui, &self.state, self.lang);
                 });
         }
 
@@ -627,6 +740,49 @@ impl eframe::App for AiGameApp {
         {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+    }
+}
+
+/// Поднимает последние ходы игрока и ответы Мастера в ленту и в контекст.
+fn restore_history(state: &GameState, lang: Lang) -> (NarrativeLog, Vec<String>) {
+    let mut log = NarrativeLog::default();
+    log.push_note(i18n::t(lang, Key::Continue));
+
+    let records = state.history().recent_exchanges(RESTORED_TURNS);
+    if !records.is_empty() {
+        log.push_note(i18n::t(lang, Key::EarlierTurns));
+        for record in records {
+            match record.role() {
+                TurnRole::Игрок => log.push_player(record.text()),
+                TurnRole::Мастер => {
+                    let spans = state
+                        .codex()
+                        .find_spans(record.text(), &MatchOptions::default());
+                    log.push_master(record.text(), spans);
+                }
+            }
+        }
+    }
+
+    let mut recent: Vec<String> = records
+        .iter()
+        .map(|record| recent_line(&format!("{}: ", record.role().label()), record.text()))
+        .filter(|line| !line.is_empty())
+        .collect();
+    if recent.len() > RECENT_LIMIT {
+        let extra = recent.len() - RECENT_LIMIT;
+        recent.drain(..extra);
+    }
+    (log, recent)
+}
+
+/// Строка последнего хода для контекста: длинный нарратив обрезаем.
+fn recent_line(prefix: &str, text: &str) -> String {
+    let text: String = text.trim().chars().take(400).collect();
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}{text}")
     }
 }
 
@@ -673,10 +829,48 @@ fn snapshot(
             .active()
             .map(|fact| fact.statement().to_owned())
             .collect(),
+        inventory: hero_resources(state),
+        combat: None,
         context,
         // Контент мира живёт на своём языке и не переключается вместе с UI.
         lang: Lang::Ru,
         outcome,
+    }
+}
+
+/// Инвентарь и известные силы героя для промпта.
+fn hero_resources(state: &GameState) -> Vec<String> {
+    let mut lines: Vec<String> = state
+        .inventory()
+        .items()
+        .iter()
+        .map(|item| format!("{} ×{}", item.name(), item.qty()))
+        .collect();
+    for power in state.powers().all() {
+        lines.push(format!("сила: {}", power.name()));
+    }
+    lines
+}
+
+/// Запрос описания боя: только факты движка, без новых бросков и патчей.
+fn combat_context(state: &GameState, facts: String) -> TurnContext {
+    let location = state
+        .encounter()
+        .map(|encounter| {
+            let scene = encounter.scene();
+            format!(
+                "{} · {} · {}",
+                scene.location,
+                scene.lighting.label(),
+                scene.terrain.label()
+            )
+        })
+        .unwrap_or_else(|| state.location().to_owned());
+
+    TurnContext {
+        location,
+        combat: Some(facts),
+        ..snapshot(state, String::new(), String::new(), None)
     }
 }
 
@@ -763,6 +957,45 @@ mod tests {
     }
 
     #[test]
+    fn startup_restores_last_player_turns() {
+        let mut state = demo::demo_state();
+        for index in 0..12 {
+            state.advance_time(1);
+            state.record_action(&format!("ход {index}"));
+            state.record_reply(&format!("ответ {index}"));
+        }
+
+        let (log, recent) = restore_history(&state, Lang::Ru);
+        let player_lines: Vec<&str> = log
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind() == crate::app::log::LogKind::Player)
+            .map(|entry| entry.text())
+            .collect();
+        let master_lines: Vec<&str> = log
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind() == crate::app::log::LogKind::Master)
+            .map(|entry| entry.text())
+            .collect();
+
+        assert_eq!(player_lines.len(), RESTORED_TURNS, "поднимаем ровно 10 ходов");
+        assert_eq!(player_lines.first(), Some(&"ход 2"));
+        assert_eq!(player_lines.last(), Some(&"ход 11"));
+        assert_eq!(master_lines.len(), RESTORED_TURNS, "ответы Мастера тоже сохранены");
+        assert_eq!(master_lines.first(), Some(&"ответ 2"));
+
+        assert_eq!(recent.len(), RECENT_LIMIT);
+        assert!(recent.last().is_some_and(|line| line.contains("ответ 11")));
+        assert!(
+            log.entries()
+                .iter()
+                .any(|entry| entry.text() == i18n::t(Lang::Ru, Key::EarlierTurns)),
+            "у восстановленных ходов есть заголовок"
+        );
+    }
+
+    #[test]
     fn suggestions_are_inserted_not_sent() {
         let mut input = InputState::default();
         assert_eq!(input.text(), "");
@@ -820,6 +1053,14 @@ mod tests {
     }
 
     #[test]
+    fn recent_line_truncates_master_narrative() {
+        let line = recent_line("Мастер: ", &"а".repeat(1000));
+        assert!(line.starts_with("Мастер: "));
+        assert!(line.chars().count() <= 408);
+        assert!(recent_line("Мастер: ", "   ").is_empty());
+    }
+
+    #[test]
     fn unconfigured_settings_use_fake_master() {
         let master = build_master(&AiConfig::default());
         let reply = master
@@ -844,6 +1085,7 @@ mod tests {
             open: true,
             ..CodexState::default()
         };
+        let mut spellbook_state = SpellbookState { open: true };
         let mut input = InputState::default();
         let mut new_game_state = NewGameState {
             open: true,
@@ -873,6 +1115,7 @@ mod tests {
             );
             let _ = new_game::show(ctx, Lang::Ru, &mut new_game_state);
             let _ = settings::show(ctx, Lang::Ru, &mut settings_state);
+            spellbook::show(ctx, &state, Lang::Ru, &mut spellbook_state);
         });
     }
 
@@ -888,6 +1131,7 @@ mod tests {
             log: NarrativeLog::default(),
             input: InputState::default(),
             journal: JournalState::default(),
+            spellbook: SpellbookState::default(),
             codex: CodexState::default(),
             session: Session::new(master),
             world_rx: None,

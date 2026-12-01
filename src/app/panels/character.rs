@@ -35,6 +35,12 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
 
     ui.separator();
     ui.label(format!("{}: {}", i18n::t(lang, Key::StatusXp), hero.xp()));
+    if !state.powers().is_empty() {
+        ui.label(format!("{}:", i18n::t(lang, Key::PanelPowers)));
+        for power in state.powers().all() {
+            ui.label(format!("• {}", power.name()));
+        }
+    }
     ui.label(format!(
         "{}: {}",
         i18n::t(lang, Key::Conditions),

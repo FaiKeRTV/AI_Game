@@ -1,11 +1,12 @@
-//! Демо фазы 2: бой на сетке без GUI и без сети.
+//! Демо текстового боя без GUI и без сети.
 //!
-//! Обе стороны ходят по фолбэку, движок сам считает инициативу, попадания,
-//! урон и исход. Повторный запуск с тем же сидом даёт тот же бой.
+//! Обе стороны действуют по простой тактике, движок сам считает проверки,
+//! модификаторы, урон и исход. Повторный запуск с тем же сидом даёт тот же бой.
 
+use ai_game::domain::combat::{ActionProposal, DamageKind, Material, Range, Tag};
 use ai_game::domain::patch::{CombatSetup, EnemySpec, StatePatch};
 use ai_game::domain::{Character, GameState, Inventory};
-use ai_game::rules::combat::ai_fallback;
+use ai_game::rules::combat::enemy;
 
 fn main() -> anyhow::Result<()> {
     let hero = Character::new("Кейл из Тарна", [14, 12, 13, 10, 15, 8], 45, 15)?;
@@ -13,23 +14,28 @@ fn main() -> anyhow::Result<()> {
 
     let setup = StatePatch {
         start_combat: Some(CombatSetup {
-            width: 10,
-            height: 6,
             enemies: vec![
+                EnemySpec {
+                    name: "Деревянный голем".to_owned(),
+                    hp: 12,
+                    level: 2,
+                    damage: Some("1d8".to_owned()),
+                    tags: vec![
+                        Tag::material(Material::Дерево),
+                        Tag::vulnerable(DamageKind::Огонь, 5),
+                    ],
+                    range: Range::Близко,
+                    ..EnemySpec::default()
+                },
                 EnemySpec {
                     name: "Гоблин-разведчик".to_owned(),
                     hp: 7,
-                    ac: 12,
-                    attack_bonus: 2,
                     damage: Some("1d6".to_owned()),
-                    speed: 6,
-                },
-                EnemySpec {
-                    name: "Гоблин-лучник".to_owned(),
+                    range: Range::Близко,
                     ..EnemySpec::default()
                 },
             ],
-            walls: Vec::new(),
+            ..CombatSetup::default()
         }),
         ..StatePatch::default()
     };
@@ -38,18 +44,22 @@ fn main() -> anyhow::Result<()> {
         .apply(setup)
         .map_err(|rejects| anyhow::anyhow!("бой не начался: {rejects:?}"))?;
 
-    println!("Бой начался. Порядок ходов:");
+    println!("Бой начался. Сцена:");
     if let Some(encounter) = state.encounter() {
-        for id in encounter.order() {
-            if let Some(combatant) = encounter.combatant(*id) {
-                println!(
-                    "  {} · инициатива {} · {}/{} HP",
-                    combatant.name(),
-                    combatant.initiative(),
-                    combatant.hp(),
-                    combatant.max_hp()
-                );
-            }
+        println!(
+            "  {} · {} · {}",
+            encounter.scene().location,
+            encounter.scene().lighting.label(),
+            encounter.scene().terrain.label()
+        );
+        for combatant in encounter.combatants() {
+            println!(
+                "  {} · {} HP · {} · теги: {:?}",
+                combatant.name(),
+                combatant.hp(),
+                combatant.range().label(),
+                combatant.tags()
+            );
         }
     }
 
@@ -57,6 +67,9 @@ fn main() -> anyhow::Result<()> {
         let Some(encounter) = state.encounter() else {
             break;
         };
+        if encounter.is_finished() {
+            break;
+        }
         let Some(actor) = encounter.current().map(|combatant| combatant.id()) else {
             break;
         };
@@ -64,16 +77,20 @@ fn main() -> anyhow::Result<()> {
             .combatant(actor)
             .map(|combatant| combatant.name().to_owned())
             .unwrap_or_default();
-        let intent = ai_fallback::decide(encounter, actor);
+        let proposal = if encounter.action_used() {
+            ActionProposal::end_turn(actor)
+        } else {
+            enemy::decide(encounter, actor)
+        };
         println!(
-            "Раунд {} · {} · {:?}",
+            "Раунд {} · {} · {}",
             encounter.round(),
             name,
-            intent.action
+            proposal.kind.label()
         );
 
         let step = StatePatch {
-            combat_intent: Some(intent),
+            combat_proposal: Some(proposal),
             ..StatePatch::default()
         };
         state
@@ -81,13 +98,15 @@ fn main() -> anyhow::Result<()> {
             .map_err(|rejects| anyhow::anyhow!("ход отклонён: {rejects:?}"))?;
     }
 
+    if let Some(encounter) = state.encounter() {
+        for event in encounter.log() {
+            println!("  {event:?}");
+        }
+    }
+
     println!(
-        "Итог: {} · опыт {} · HP {}/{}",
-        if state.encounter().is_none() {
-            "бой завершён"
-        } else {
-            "бой прерван"
-        },
+        "Итог: {:?} · опыт {} · HP {}/{}",
+        state.encounter().and_then(|encounter| encounter.outcome()),
         state.character().xp(),
         state.character().hp(),
         state.character().max_hp()

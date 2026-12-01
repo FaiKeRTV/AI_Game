@@ -70,6 +70,10 @@ pub struct TurnContext {
     pub location: String,
     pub action: String,
     pub facts: Vec<String>,
+    /// Что реально лежит у героя: Мастер не вправе добавлять снаряжение.
+    pub inventory: Vec<String>,
+    /// Факты боя: если заданы, Мастер только описывает сцену, без бросков.
+    pub combat: Option<String>,
     /// Готовый контекст из `ai::retrieval`; если пуст, берутся `facts`.
     pub context: String,
     pub lang: Lang,
@@ -180,9 +184,16 @@ impl GameMaster for FakeMaster {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             + 1;
         let action = context.action.trim();
-        let narrative = match context.lang {
-            Lang::Ru => format!("Фейковый Мастер, ход {turn}. Вы: {action}."),
-            Lang::En => format!("Fake Master, turn {turn}. You: {action}."),
+        let narrative = if let Some(facts) = context.combat.as_deref() {
+            match context.lang {
+                Lang::Ru => format!("Фейковый Мастер. Бой: {facts}"),
+                Lang::En => format!("Fake Master. Combat: {facts}"),
+            }
+        } else {
+            match context.lang {
+                Lang::Ru => format!("Фейковый Мастер, ход {turn}. Вы: {action}."),
+                Lang::En => format!("Fake Master, turn {turn}. You: {action}."),
+            }
         };
         Ok(MasterReply {
             narrative,

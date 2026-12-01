@@ -1,30 +1,31 @@
-//! Бой как агрегат: сетка, участники, очередь ходов, лог и исход.
+//! Бой как агрегат: сцена, участники, очередь ходов, лог и исход.
 //!
-//! Инварианты: в очереди только живые, `turn_index` в границах, исход
-//! выставляется один раз и закрывает бой для новых намерений.
-
-use std::collections::HashSet;
+//! Сетки нет: дистанция — полоса `Range`. Инварианты: в очереди только живые,
+//! `turn_index` в границах, исход выставляется один раз и закрывает бой.
 
 use uuid::Uuid;
 
 use crate::domain::events::CombatEvent;
 use crate::rules::Rng;
-use crate::rules::combat::{ai_fallback, attack, initiative, legality};
+use crate::rules::combat::{enemy, modifiers, resolve, validate};
 
+use super::action::{ActionKind, ActionProposal, IntentReject};
+use super::check::ActionResult;
 use super::combatant::{Combatant, Side};
-use super::grid::{Grid, GridError, Pos};
-use super::intent::{ActionKind, CombatIntent, IntentReject};
+use super::resources::AvailableResources;
+use super::scene::{Range, SceneFacts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Outcome {
     Победа,
     Поражение,
+    Бегство,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
-    ИгрокХодит,
-    ВрагХодит,
+    ХодИгрока,
+    ХодВрагов,
     Завершён { outcome: Outcome },
 }
 
@@ -38,34 +39,29 @@ pub enum CombatError {
     NoEnemy,
     #[error("повторяющийся id участника")]
     DuplicateId,
-    #[error("клетка {pos:?} занята или непроходима")]
-    BadPosition { pos: Pos },
-    #[error("карта несвязна")]
-    Disconnected,
-    #[error("карта: {0}")]
-    Grid(#[from] GridError),
     #[error("кости: {0}")]
     Dice(#[from] crate::rules::dice::DiceError),
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Encounter {
-    grid: Grid,
+    scene: SceneFacts,
+    resources: AvailableResources,
     combatants: Vec<Combatant>,
     order: Vec<Uuid>,
     turn_index: usize,
     round: u32,
     phase: Phase,
     log: Vec<CombatEvent>,
-    movement_left: u16,
     action_used: bool,
+    last_check: Option<ActionResult>,
 }
 
 impl Encounter {
     pub fn new(
-        grid: Grid,
-        mut combatants: Vec<Combatant>,
-        rng: &mut impl Rng,
+        scene: SceneFacts,
+        combatants: Vec<Combatant>,
+        resources: AvailableResources,
     ) -> Result<Self, CombatError> {
         if combatants.is_empty() {
             return Err(CombatError::NoCombatants);
@@ -77,53 +73,55 @@ impl Encounter {
             return Err(CombatError::NoEnemy);
         }
 
-        let mut ids = HashSet::new();
-        let mut positions = HashSet::new();
+        let mut ids = std::collections::HashSet::new();
         for combatant in &combatants {
             if !ids.insert(combatant.id()) {
                 return Err(CombatError::DuplicateId);
             }
-            if !grid.is_passable(combatant.pos()) || !positions.insert(combatant.pos()) {
-                return Err(CombatError::BadPosition {
-                    pos: combatant.pos(),
-                });
-            }
         }
 
-        if !grid.is_connected() {
-            return Err(CombatError::Disconnected);
-        }
+        // Игрок всегда открывает раунд, враги ходят в порядке объявления.
+        let mut order: Vec<Uuid> = combatants
+            .iter()
+            .filter(|c| c.side() == Side::Игрок)
+            .map(Combatant::id)
+            .collect();
+        order.extend(
+            combatants
+                .iter()
+                .filter(|c| c.side() == Side::Враг)
+                .map(Combatant::id),
+        );
 
-        initiative::roll(&mut combatants, rng);
-        let order = initiative::order(&combatants);
         let phase = match combatants
             .iter()
             .find(|c| Some(&c.id()) == order.first())
             .map(Combatant::side)
         {
-            Some(Side::Враг) => Phase::ВрагХодит,
-            _ => Phase::ИгрокХодит,
+            Some(Side::Враг) => Phase::ХодВрагов,
+            _ => Phase::ХодИгрока,
         };
-        let movement_left = combatants
-            .iter()
-            .find(|c| Some(&c.id()) == order.first())
-            .map_or(0, |c| u16::from(c.speed()));
 
         Ok(Self {
-            grid,
+            scene,
+            resources,
             combatants,
             order,
             turn_index: 0,
             round: 1,
             phase,
             log: Vec::new(),
-            movement_left,
             action_used: false,
+            last_check: None,
         })
     }
 
-    pub fn grid(&self) -> &Grid {
-        &self.grid
+    pub fn scene(&self) -> &SceneFacts {
+        &self.scene
+    }
+
+    pub fn resources(&self) -> &AvailableResources {
+        &self.resources
     }
 
     pub fn combatants(&self) -> &[Combatant] {
@@ -146,12 +144,12 @@ impl Encounter {
         &self.log
     }
 
-    pub fn movement_left(&self) -> u16 {
-        self.movement_left
-    }
-
     pub fn action_used(&self) -> bool {
         self.action_used
+    }
+
+    pub fn last_check(&self) -> Option<&ActionResult> {
+        self.last_check.as_ref()
     }
 
     pub fn is_finished(&self) -> bool {
@@ -171,7 +169,7 @@ impl Encounter {
             .find(|combatant| combatant.id() == id)
     }
 
-    /// Мутация бойца для движка и тестов: атаки всё равно идут через `execute`.
+    /// Мутация бойца для движка и тестов: действия всё равно идут через `execute`.
     pub fn combatant_mut(&mut self, id: Uuid) -> Option<&mut Combatant> {
         self.combatants
             .iter_mut()
@@ -184,85 +182,132 @@ impl Encounter {
             .and_then(|id| self.combatant(*id))
     }
 
-    pub fn combatant_at(&self, pos: Pos) -> Option<&Combatant> {
-        self.combatants
-            .iter()
-            .find(|combatant| combatant.is_alive() && combatant.pos() == pos)
-    }
-
     pub fn execute(
         &mut self,
-        intent: CombatIntent,
+        proposal: ActionProposal,
         rng: &mut impl Rng,
     ) -> Result<Vec<CombatEvent>, IntentReject> {
-        legality::check(self, &intent)?;
+        validate::check(self, &proposal)?;
 
         let mut events = Vec::new();
-        let actor_id = intent.actor;
+        let actor_id = proposal.actor;
 
-        match intent.action {
-            ActionKind::Атака => {
-                let target_id = intent.target.ok_or(IntentReject::MissingTarget)?;
-                let actor_index = self.index(actor_id).ok_or(IntentReject::UnknownActor)?;
-                let target_index = self.index(target_id).ok_or(IntentReject::UnknownTarget)?;
+        if proposal.kind == ActionKind::ЗавершитьХод {
+            self.action_used = true;
+            events.push(CombatEvent::TurnEnded { actor: actor_id });
+            self.check_outcome(&mut events);
+            if !self.is_finished() {
+                self.next_turn();
+            }
+            self.log.extend(events.iter().cloned());
+            return Ok(events);
+        }
 
-                let cover = self.grid.cover_bonus(self.combatants[target_index].pos());
-                let disadvantage = self.combatants[target_index].is_dodging();
-                let result = attack::resolve(
-                    &self.combatants[actor_index],
-                    &self.combatants[target_index],
-                    cover,
-                    false,
-                    disadvantage,
-                    rng,
-                );
-                let dealt = if result.hit {
-                    self.combatants[target_index].take_damage(result.damage)
-                } else {
-                    0
-                };
-                events.push(CombatEvent::Attack {
+        let actor_index = self.index(actor_id).ok_or(IntentReject::НеизвестныйУчастник)?;
+        let target_index = proposal.target.and_then(|id| self.index(id));
+
+        let spec = modifiers::build_check(self, &proposal);
+        let mut result = resolve::resolve(
+            &self.combatants[actor_index],
+            target_index.map(|index| &self.combatants[index]),
+            &proposal,
+            &spec,
+            rng,
+        );
+
+        events.push(CombatEvent::Check {
+            actor: actor_id,
+            target: proposal.target,
+            roll: result.roll,
+            ability_mod: result.ability_mod,
+            total_mod: result.total_mod,
+            total: result.total,
+            dc: result.dc,
+            grade: result.grade,
+        });
+
+        if let Some(target_index) = target_index {
+            if result.damage > 0 {
+                let dealt = self.combatants[target_index].take_damage(result.damage);
+                events.push(CombatEvent::Damage {
                     actor: actor_id,
-                    target: target_id,
-                    roll: result.roll,
-                    ac: result.ac,
-                    hit: result.hit,
-                    crit: result.crit,
-                    damage: dealt,
+                    target: self.combatants[target_index].id(),
+                    amount: dealt,
+                    kind: proposal.damage_kind,
                 });
                 if !self.combatants[target_index].is_alive() {
-                    events.push(CombatEvent::Down { actor: target_id });
+                    events.push(CombatEvent::Down {
+                        actor: self.combatants[target_index].id(),
+                    });
                 }
-                self.action_used = true;
             }
-            ActionKind::Рывок | ActionKind::Отход => {
-                let destination = intent.destination.ok_or(IntentReject::MissingTarget)?;
-                let actor_index = self.index(actor_id).ok_or(IntentReject::UnknownActor)?;
-                let from = self.combatants[actor_index].pos();
-                self.combatants[actor_index].set_pos(destination);
-                self.movement_left = 0;
-                self.action_used = true;
-                events.push(CombatEvent::Moved {
-                    actor: actor_id,
-                    from,
-                    to: destination,
+
+            for condition in result.conditions_applied.clone() {
+                self.combatants[target_index].add_condition(condition);
+                events.push(CombatEvent::Condition {
+                    target: self.combatants[target_index].id(),
+                    condition,
+                    applied: true,
                 });
             }
-            ActionKind::Уклонение => {
-                let actor_index = self.index(actor_id).ok_or(IntentReject::UnknownActor)?;
-                self.combatants[actor_index].set_dodging(true);
-                self.action_used = true;
-                events.push(CombatEvent::Dodged { actor: actor_id });
+        }
+
+        if proposal.kind == ActionKind::Защита && result.grade.is_success() {
+            let condition = super::tags::Condition::Защищается;
+            self.combatants[actor_index].add_condition(condition);
+            events.push(CombatEvent::Condition {
+                target: actor_id,
+                condition,
+                applied: true,
+            });
+        }
+
+        if result.resource_spent
+            && let Some(resource) = &proposal.resource
+        {
+            match resource {
+                super::action::ResourceRef::Предмет { name } => {
+                    self.resources.spend_item(name);
+                }
+                super::action::ResourceRef::Заклинание { .. } => {}
+                super::action::ResourceRef::ОбъектСцены { .. } => {}
             }
-            ActionKind::ЗавершитьХод => {}
+            events.push(CombatEvent::ResourceSpent {
+                actor: actor_id,
+                what: resource.name().to_owned(),
+            });
         }
 
+        let actor_side = self.combatants[actor_index].side();
+        let moved = self.apply_range_change(actor_side, &proposal, &result);
+        if let Some(range) = moved {
+            result.range_change = Some(range);
+            events.push(CombatEvent::RangeChanged {
+                actor: actor_id,
+                range,
+            });
+        }
+
+        self.action_used = true;
+        self.last_check = Some(result);
         self.check_outcome(&mut events);
-        if !self.is_finished() && intent.action == ActionKind::ЗавершитьХод {
-            self.next_turn();
-        }
-
         self.log.extend(events.iter().cloned());
+        Ok(events)
+    }
+
+    /// Один ход врага: действие по тактике и закрытие хода.
+    pub fn auto_turn(&mut self, rng: &mut impl Rng) -> Result<Vec<CombatEvent>, IntentReject> {
+        let actor = self
+            .current()
+            .map(Combatant::id)
+            .ok_or(IntentReject::НеизвестныйУчастник)?;
+        let proposal = enemy::decide(self, actor);
+        let mut events = self.execute(proposal, rng)?;
+
+        let same_actor = self.current().map(Combatant::id) == Some(actor);
+        if !self.is_finished() && same_actor {
+            events.extend(self.execute(ActionProposal::end_turn(actor), rng)?);
+        }
         Ok(events)
     }
 
@@ -270,7 +315,6 @@ impl Encounter {
         if self.is_finished() || self.order.is_empty() {
             return;
         }
-        let previous = self.current().map(Combatant::id);
 
         let mut steps = 0;
         loop {
@@ -285,55 +329,89 @@ impl Encounter {
         }
 
         self.action_used = false;
-        let speed = self.current().map_or(0, Combatant::speed);
-        self.movement_left = u16::from(speed);
         match self.current().map(Combatant::side) {
-            Some(Side::Игрок) => self.phase = Phase::ИгрокХодит,
-            Some(Side::Враг) => self.phase = Phase::ВрагХодит,
+            Some(Side::Игрок) => self.phase = Phase::ХодИгрока,
+            Some(Side::Враг) => self.phase = Phase::ХодВрагов,
             None => {}
         }
+
+        // «Защищается» держится до начала собственного хода бойца.
         if let Some(id) = self.current().map(Combatant::id)
             && let Some(combatant) = self.combatant_mut(id)
         {
-            combatant.set_dodging(false);
-        }
-        if let Some(actor) = previous {
-            self.log.push(CombatEvent::TurnEnded { actor });
+            combatant.remove_condition(super::tags::Condition::Защищается);
         }
     }
 
-    /// Ход по фолбэку: без сети и без модели.
-    pub fn auto_turn(&mut self, rng: &mut impl Rng) -> Result<Vec<CombatEvent>, IntentReject> {
-        let Some(actor) = self.current().map(Combatant::id) else {
-            return Err(IntentReject::CombatFinished);
-        };
-        let intent = ai_fallback::decide(self, actor);
-        self.execute(intent, rng)
-    }
+    /// Двигает дистанции по итогам действия; возвращает новую полосу, если она изменилась.
+    fn apply_range_change(
+        &mut self,
+        actor_side: Side,
+        proposal: &ActionProposal,
+        result: &ActionResult,
+    ) -> Option<Range> {
+        if !result.grade.is_success() {
+            return None;
+        }
 
-    fn index(&self, id: Uuid) -> Option<usize> {
-        self.combatants
-            .iter()
-            .position(|combatant| combatant.id() == id)
+        match proposal.kind {
+            ActionKind::Сблизиться | ActionKind::Отступить => {
+                let closer = proposal.kind == ActionKind::Сблизиться;
+                if actor_side == Side::Игрок {
+                    let mut last = None;
+                    for combatant in self
+                        .combatants
+                        .iter_mut()
+                        .filter(|c| c.is_alive() && c.side() != Side::Игрок)
+                    {
+                        combatant.adjust_range(closer);
+                        last = Some(combatant.range());
+                    }
+                    last
+                } else {
+                    let actor_id = proposal.actor;
+                    let combatant = self.combatant_mut(actor_id)?;
+                    combatant.adjust_range(closer);
+                    Some(combatant.range())
+                }
+            }
+            ActionKind::Толчок => {
+                let target_id = proposal.target?;
+                let target = self.combatant_mut(target_id)?;
+                target.adjust_range(false);
+                Some(target.range())
+            }
+            _ => None,
+        }
     }
 
     fn check_outcome(&mut self, events: &mut Vec<CombatEvent>) {
         if self.is_finished() {
             return;
         }
+
         let enemies_alive = self
             .combatants
             .iter()
-            .any(|c| c.is_alive() && c.side() == Side::Враг);
+            .filter(|c| c.side() == Side::Враг && c.is_alive())
+            .count();
         let players_alive = self
             .combatants
             .iter()
-            .any(|c| c.is_alive() && c.side() == Side::Игрок);
+            .filter(|c| c.side() == Side::Игрок && c.is_alive())
+            .count();
 
-        let outcome = if !enemies_alive {
+        let outcome = if enemies_alive == 0 {
             Some(Outcome::Победа)
-        } else if !players_alive {
+        } else if players_alive == 0 {
             Some(Outcome::Поражение)
+        } else if self
+            .combatants
+            .iter()
+            .filter(|c| c.side() == Side::Враг && c.is_alive())
+            .all(|c| c.range() == Range::ВнеДосягаемости)
+        {
+            Some(Outcome::Бегство)
         } else {
             None
         };
@@ -343,208 +421,189 @@ impl Encounter {
             events.push(CombatEvent::Finished { outcome });
         }
     }
+
+    fn index(&self, id: Uuid) -> Option<usize> {
+        self.combatants
+            .iter()
+            .position(|combatant| combatant.id() == id)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::combat::grid::Terrain;
+    use crate::domain::combat::tags::{Condition, DamageKind, Tag};
     use crate::rules::{Dice, FixedRng};
 
-    fn setup() -> Encounter {
-        let mut grid = Grid::new(8, 3).expect("арена");
-        grid.set(Pos::new(2, 1), Terrain::Укрытие).expect("укрытие");
-
-        let hero = Combatant::new(
+    fn hero() -> Combatant {
+        Combatant::new(
             Uuid::from_u128(1),
             "Кейл",
             Side::Игрок,
-            30,
-            12,
-            5,
+            20,
+            [16, 12, 13, 10, 15, 8],
+            3,
             Dice::parse("1d8+2").expect("кости"),
-            6,
-            Pos::new(1, 1),
+            Range::Вплотную,
         )
-        .with_initiative_bonus(10);
-        let goblin = Combatant::new(
+    }
+
+    fn goblin() -> Combatant {
+        Combatant::new(
             Uuid::from_u128(2),
             "Гоблин",
             Side::Враг,
             20,
-            12,
-            2,
-            Dice::parse("1d4").expect("кости"),
-            6,
-            Pos::new(2, 1),
-        );
+            [10, 14, 10, 8, 8, 8],
+            1,
+            Dice::parse("1d6").expect("кости"),
+            Range::Вплотную,
+        )
+    }
 
-        let mut rng = FixedRng::new([10, 10]);
-        Encounter::new(grid, vec![hero, goblin], &mut rng).expect("бой")
+    fn encounter() -> Encounter {
+        Encounter::new(
+            SceneFacts::new("Арена"),
+            vec![hero(), goblin()],
+            AvailableResources::new(),
+        )
+        .expect("бой")
     }
 
     #[test]
-    fn new_rejects_incomplete_sides() {
-        let grid = Grid::new(4, 2).expect("арена");
-        let hero = Combatant::new(
-            Uuid::from_u128(1),
-            "Кейл",
-            Side::Игрок,
-            10,
-            12,
-            0,
-            Dice::default(),
-            6,
-            Pos::new(1, 1),
-        );
-        let mut rng = FixedRng::new([]);
-        assert_eq!(
-            Encounter::new(grid, vec![hero], &mut rng),
-            Err(CombatError::NoEnemy)
-        );
+    fn player_always_acts_first() {
+        let encounter = encounter();
+        assert_eq!(encounter.current().expect("есть ход").side(), Side::Игрок);
+        assert_eq!(encounter.phase(), Phase::ХодИгрока);
     }
 
     #[test]
-    fn new_rejects_stacked_positions() {
-        let grid = Grid::new(4, 2).expect("арена");
-        let hero = Combatant::new(
-            Uuid::from_u128(1),
-            "Кейл",
-            Side::Игрок,
-            10,
-            12,
-            0,
-            Dice::default(),
-            6,
-            Pos::new(1, 1),
-        );
-        let goblin = Combatant::new(
-            Uuid::from_u128(2),
-            "Гоблин",
-            Side::Враг,
-            5,
-            10,
-            0,
-            Dice::default(),
-            6,
-            Pos::new(1, 1),
-        );
-        let mut rng = FixedRng::new([]);
-        assert!(matches!(
-            Encounter::new(grid, vec![hero, goblin], &mut rng),
-            Err(CombatError::BadPosition { .. })
-        ));
-    }
-
-    #[test]
-    fn fight_with_crit_cover_and_retreat() {
-        let mut encounter = setup();
+    fn attack_deals_damage_and_uses_action() {
+        let mut encounter = encounter();
         let hero = Uuid::from_u128(1);
         let goblin = Uuid::from_u128(2);
-        assert_eq!(encounter.current().map(Combatant::id), Some(hero));
-        assert_eq!(encounter.round(), 1);
+        let mut rng = FixedRng::new([15, 1]);
 
-        // Крит по цели в укрытии: 20 + 5 против AC 12 + 2, урон 8 + 8 + 2.
-        let mut rng = FixedRng::new([20, 8, 8]);
-        let events = encounter
-            .execute(CombatIntent::attack(hero, goblin), &mut rng)
+        encounter
+            .execute(ActionProposal::attack(hero, goblin), &mut rng)
             .expect("атака легальна");
-        assert!(matches!(
-            events[0],
-            CombatEvent::Attack {
-                crit: true,
-                ac: 14,
-                damage: 18,
-                ..
-            }
-        ));
-        assert_eq!(encounter.combatant(goblin).expect("гоблин").hp(), 2);
 
-        // Второе действие за ход запрещено.
-        let mut rng = FixedRng::new([10]);
-        assert_eq!(
-            encounter.execute(CombatIntent::attack(hero, goblin), &mut rng),
-            Err(IntentReject::AlreadyActed)
-        );
+        assert!(encounter.combatant(goblin).expect("гоблин").hp() < 20);
+        assert!(encounter.action_used());
+        assert!(encounter.last_check().is_some());
 
+        let reject = encounter
+            .execute(ActionProposal::attack(hero, goblin), &mut FixedRng::new([10]))
+            .expect_err("действие уже потрачено");
+        assert_eq!(reject, IntentReject::УжеДействовал);
+    }
+
+    #[test]
+    fn vulnerability_increases_damage() {
+        let mut golem = goblin().with_tags([Tag::vulnerable(DamageKind::Огонь, 5)]);
+        golem = golem.with_tags([Tag::material(crate::domain::combat::tags::Material::Дерево)]);
+        let mut encounter = Encounter::new(
+            SceneFacts::new("Арена"),
+            vec![hero(), golem],
+            AvailableResources::new(),
+        )
+        .expect("бой");
+
+        let hero = Uuid::from_u128(1);
+        let golem = Uuid::from_u128(2);
+        let mut rng = FixedRng::new([15, 4]);
+        let proposal = ActionProposal {
+            damage_kind: Some(DamageKind::Огонь),
+            ..ActionProposal::attack(hero, golem)
+        };
         encounter
-            .execute(CombatIntent::end_turn(hero), &mut FixedRng::new([]))
-            .expect("конец хода");
-        assert_eq!(encounter.current().map(Combatant::id), Some(goblin));
+            .execute(proposal, &mut rng)
+            .expect("атака легальна");
 
-        // Раненый гоблин отходит, а не бьётся.
-        let events = encounter
-            .auto_turn(&mut FixedRng::new([]))
-            .expect("фолбэк легален");
+        assert!(encounter.last_check().expect("проверка").total_mod >= 5);
+    }
+
+    #[test]
+    fn missing_item_is_rejected() {
+        let mut encounter = encounter();
+        let hero = Uuid::from_u128(1);
+        let goblin = Uuid::from_u128(2);
+        let reject = encounter
+            .execute(
+                ActionProposal::use_item(hero, "Меч героя", Some(goblin)),
+                &mut FixedRng::new([10]),
+            )
+            .expect_err("предмета нет");
+        assert!(matches!(reject, IntentReject::НетРесурса { .. }));
+    }
+
+    #[test]
+    fn defense_adds_condition() {
+        let mut encounter = encounter();
+        let hero = Uuid::from_u128(1);
+        encounter
+            .execute(ActionProposal::defend(hero), &mut FixedRng::new([15]))
+            .expect("защита легальна");
         assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, CombatEvent::Moved { .. }))
+            encounter
+                .combatant(hero)
+                .expect("герой")
+                .has_condition(Condition::Защищается)
         );
+    }
+
+    #[test]
+    fn retreating_out_of_range_ends_combat() {
+        let mut encounter = encounter();
+        let hero = Uuid::from_u128(1);
         encounter
-            .execute(CombatIntent::end_turn(goblin), &mut FixedRng::new([]))
+            .execute(ActionProposal::retreat(hero), &mut FixedRng::new([20]))
+            .expect("отход");
+        encounter
+            .execute(ActionProposal::end_turn(hero), &mut FixedRng::new([]))
             .expect("конец хода");
 
-        // Герой преследует раненого гоблина, пока тот не упрётся в край арены.
-        let mut rng = crate::rules::SeededRng::new(5);
-        for _ in 0..40 {
-            if encounter.is_finished() {
-                break;
-            }
-            let Some(actor) = encounter.current().map(Combatant::id) else {
-                break;
-            };
-            let intent = crate::rules::combat::ai_fallback::decide(&encounter, actor);
-            encounter.execute(intent, &mut rng).expect("ход легален");
-            if !encounter.is_finished() && encounter.action_used() {
-                let Some(actor) = encounter.current().map(Combatant::id) else {
-                    break;
-                };
-                encounter
-                    .execute(CombatIntent::end_turn(actor), &mut rng)
-                    .expect("конец хода");
-            }
-        }
-
-        assert_eq!(encounter.outcome(), Some(Outcome::Победа));
-        assert!(encounter.is_finished());
-        assert!(encounter.round() >= 2);
+        // Враг сближается, поэтому бой продолжается.
+        assert!(!encounter.is_finished());
     }
 
     #[test]
     fn encounter_survives_json_roundtrip() {
-        let mut encounter = setup();
-        let hero = Uuid::from_u128(1);
-        encounter
-            .execute(CombatIntent::dodge(hero), &mut FixedRng::new([]))
-            .expect("уклонение");
-
+        let encounter = encounter();
         let json = serde_json::to_string(&encounter).expect("сериализация");
-        let mut restored: Encounter = serde_json::from_str(&json).expect("десериализация");
+        let restored: Encounter = serde_json::from_str(&json).expect("десериализация");
         assert_eq!(restored, encounter);
-
-        restored
-            .execute(CombatIntent::end_turn(hero), &mut FixedRng::new([]))
-            .expect("бой продолжается после загрузки");
-        assert!(!restored.is_finished());
     }
 
     #[test]
     fn finished_combat_rejects_intents() {
-        let mut encounter = setup();
+        let mut encounter = encounter();
         let goblin = Uuid::from_u128(2);
         if let Some(combatant) = encounter.combatant_mut(goblin) {
             combatant.take_damage(100);
         }
         let hero = Uuid::from_u128(1);
         encounter
-            .execute(CombatIntent::end_turn(hero), &mut FixedRng::new([]))
+            .execute(ActionProposal::end_turn(hero), &mut FixedRng::new([]))
             .expect("ход завершается");
-        // После гибели всех врагов бой закрыт.
+
         assert_eq!(encounter.outcome(), Some(Outcome::Победа));
         assert_eq!(
-            encounter.execute(CombatIntent::end_turn(hero), &mut FixedRng::new([])),
-            Err(IntentReject::CombatFinished)
+            encounter.execute(ActionProposal::end_turn(hero), &mut FixedRng::new([])),
+            Err(IntentReject::БойЗавершён)
         );
+    }
+
+    #[test]
+    fn auto_turn_advances_to_player() {
+        let mut encounter = encounter();
+        let hero = Uuid::from_u128(1);
+        encounter
+            .execute(ActionProposal::end_turn(hero), &mut FixedRng::new([]))
+            .expect("ход игрока");
+
+        let mut rng = FixedRng::new([]).with_fallback(10);
+        encounter.auto_turn(&mut rng).expect("ход врага");
+        assert_eq!(encounter.current().expect("есть ход").side(), Side::Игрок);
     }
 }

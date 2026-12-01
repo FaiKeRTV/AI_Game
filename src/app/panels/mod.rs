@@ -10,6 +10,7 @@ pub mod journal;
 pub mod narrative;
 pub mod new_game;
 pub mod settings;
+pub mod spellbook;
 pub mod status_bar;
 pub mod time_panel;
 
@@ -28,6 +29,7 @@ mod tests {
             include_str!("narrative.rs"),
             include_str!("new_game.rs"),
             include_str!("settings.rs"),
+            include_str!("spellbook.rs"),
             include_str!("status_bar.rs"),
             include_str!("time_panel.rs"),
         ];

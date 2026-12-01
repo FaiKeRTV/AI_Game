@@ -129,6 +129,8 @@ mod tests {
             location: "Дорога".to_owned(),
             action: action.to_owned(),
             facts: Vec::new(),
+            inventory: Vec::new(),
+            combat: None,
             context: String::new(),
             lang: Lang::Ru,
             outcome: None,

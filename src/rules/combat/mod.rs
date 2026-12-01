@@ -1,10 +1,11 @@
-//! Правила боя: инициатива, атака, движение, легальность и фолбэк.
+//! Правила боя: модификаторы, бросок, легальность, тактика врагов и разбор
+//! свободного действия игрока.
 
-pub mod ai_fallback;
-pub mod attack;
-pub mod initiative;
-pub mod legality;
-pub mod movement;
+pub mod enemy;
+pub mod modifiers;
+pub mod parse;
+pub mod resolve;
+pub mod validate;
 
-pub use attack::{AttackResult, resolve as resolve_attack};
-pub use movement::{line_of_sight, reachable};
+pub use modifiers::build_check;
+pub use resolve::resolve;

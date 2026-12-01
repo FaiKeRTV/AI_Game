@@ -4,8 +4,8 @@
 
 use crate::domain::diary::DiaryKind;
 use crate::domain::journal::Attitude;
-use crate::domain::patch::{CombatSetup, EnemySpec, StatePatch};
-use crate::domain::{Character, CodexKind, FactSource, GameState, Inventory};
+use crate::domain::patch::{CombatSetup, EnemySpec, PowerSpec, StatePatch};
+use crate::domain::{Character, CodexKind, DamageKind, FactSource, GameState, Inventory};
 
 /// Вступительный нарратив: в нём есть имена из кодекса, чтобы маркеры было видно.
 pub const INTRO: &str = "Трактирщик Дорн встречает вас у Таверны Ключ. Он говорит, \
@@ -113,28 +113,27 @@ pub fn demo_state() -> GameState {
     );
 
     let setup = StatePatch {
+        learn_power: vec![PowerSpec {
+            name: "Ледяная игла".to_owned(),
+            damage_kind: Some(DamageKind::Холод),
+            description: "Ледяной снаряд пробивает броню и сковывает движение.".to_owned(),
+        }],
         start_combat: Some(CombatSetup {
-            width: 10,
-            height: 7,
             enemies: vec![
                 EnemySpec {
                     name: "Гоблин-разведчик".to_owned(),
                     hp: 7,
-                    ac: 12,
-                    attack_bonus: 2,
                     damage: Some("1d6".to_owned()),
-                    speed: 6,
+                    ..EnemySpec::default()
                 },
                 EnemySpec {
                     name: "Гоблин-лучник".to_owned(),
                     hp: 5,
-                    ac: 13,
-                    attack_bonus: 3,
                     damage: Some("1d6+1".to_owned()),
-                    speed: 6,
+                    ..EnemySpec::default()
                 },
             ],
-            walls: Vec::new(),
+            ..CombatSetup::default()
         }),
         ..StatePatch::default()
     };

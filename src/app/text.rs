@@ -75,6 +75,7 @@ pub fn outcome(lang: Lang, value: Outcome) -> &'static str {
     match value {
         Outcome::Победа => i18n::t(lang, Key::CombatVictory),
         Outcome::Поражение => i18n::t(lang, Key::CombatDefeat),
+        Outcome::Бегство => i18n::t(lang, Key::CombatFled),
     }
 }
 
@@ -113,6 +114,9 @@ pub fn system_event(lang: Lang, event: &SystemEvent) -> String {
         SystemEvent::FactRecorded { key } => {
             format!("{}: {key}", i18n::t(lang, Key::EventFactRecorded))
         }
+        SystemEvent::PowerLearned { name } => {
+            format!("{}: {name}", i18n::t(lang, Key::EventPowerLearned))
+        }
         SystemEvent::DiaryEntry { title } => {
             format!("{}: {title}", i18n::t(lang, Key::EventDiaryEntry))
         }
@@ -136,50 +140,93 @@ pub fn system_event(lang: Lang, event: &SystemEvent) -> String {
 /// Строка боевого события; имена участников подставляет вызывающий.
 pub fn combat_event(lang: Lang, event: &CombatEvent, name_of: &dyn Fn(Uuid) -> String) -> String {
     match event {
-        CombatEvent::Attack {
+        CombatEvent::Check {
             actor,
             target,
             roll,
-            ac,
-            hit,
-            crit,
-            damage,
+            ability_mod,
+            total_mod,
+            total,
+            dc,
+            grade,
         } => {
-            let verdict = if *hit {
-                i18n::t(lang, Key::EventHit)
-            } else {
-                i18n::t(lang, Key::EventMiss)
-            };
-            let crit = if *crit {
-                format!(", {}", i18n::t(lang, Key::EventCrit))
-            } else {
-                String::new()
+            let suffix = match target {
+                Some(target) => format!(" → {}", name_of(*target)),
+                None => String::new(),
             };
             format!(
-                "{} {} → {} · {roll} vs AC {ac} · {verdict}{crit} · −{damage}",
+                "{} {} · d20 {roll} {:+#} {:+#} = {total} vs {dc} · {}{suffix}",
                 name_of(*actor),
-                i18n::t(lang, Key::EventAttack),
-                name_of(*target)
+                match lang {
+                    Lang::Ru => "проверка",
+                    Lang::En => "check",
+                },
+                ability_mod,
+                total_mod,
+                grade_text(lang, *grade)
             )
         }
-        CombatEvent::Moved { actor, from, to } => format!(
-            "{} {}: ({}, {}) → ({}, {})",
-            name_of(*actor),
-            i18n::t(lang, Key::EventMoved),
-            from.x,
-            from.y,
-            to.x,
-            to.y
-        ),
-        CombatEvent::Dodged { actor } => {
-            format!("{} {}", name_of(*actor), i18n::t(lang, Key::EventDodged))
+        CombatEvent::Damage {
+            actor,
+            target,
+            amount,
+            kind,
+        } => {
+            let kind = match kind {
+                Some(kind) => match lang {
+                    Lang::Ru => format!(" ({})", kind.label()),
+                    Lang::En => format!(" ({kind:?})"),
+                },
+                None => String::new(),
+            };
+            format!("{} → {}: −{amount}{kind}", name_of(*actor), name_of(*target))
         }
+        CombatEvent::Condition {
+            target,
+            condition,
+            applied,
+        } => format!(
+            "{}: {} {}",
+            name_of(*target),
+            condition_text(lang, *condition),
+            match (lang, applied) {
+                (Lang::Ru, true) => "наложено",
+                (Lang::Ru, false) => "снято",
+                (Lang::En, true) => "applied",
+                (Lang::En, false) => "removed",
+            }
+        ),
+        CombatEvent::RangeChanged { actor, range } => format!(
+            "{}: {} {}",
+            name_of(*actor),
+            match lang {
+                Lang::Ru => "дистанция",
+                Lang::En => "range",
+            },
+            range_label(lang, *range)
+        ),
+        CombatEvent::ResourceSpent { actor, what } => format!(
+            "{} {}: {what}",
+            name_of(*actor),
+            match lang {
+                Lang::Ru => "использовал",
+                Lang::En => "used",
+            }
+        ),
         CombatEvent::TurnEnded { actor } => {
             format!("{} {}", name_of(*actor), i18n::t(lang, Key::EventTurnEnded))
         }
         CombatEvent::Down { actor } => {
             format!("{} {}", name_of(*actor), i18n::t(lang, Key::EventDown))
         }
+        CombatEvent::Fled { actor } => format!(
+            "{} {}",
+            name_of(*actor),
+            match lang {
+                Lang::Ru => "сбежал",
+                Lang::En => "fled",
+            }
+        ),
         CombatEvent::Finished { outcome } => format!(
             "{}: {}",
             i18n::t(lang, Key::EventCombatFinished),
@@ -188,10 +235,49 @@ pub fn combat_event(lang: Lang, event: &CombatEvent, name_of: &dyn Fn(Uuid) -> S
     }
 }
 
+fn grade_text(lang: Lang, grade: crate::domain::combat::check::Grade) -> &'static str {
+    match lang {
+        Lang::Ru => grade.label(),
+        Lang::En => match grade {
+            crate::domain::combat::check::Grade::КритУспех => "critical success",
+            crate::domain::combat::check::Grade::Успех => "success",
+            crate::domain::combat::check::Grade::ЧастичныйУспех => "partial success",
+            crate::domain::combat::check::Grade::Провал => "failure",
+            crate::domain::combat::check::Grade::КритПровал => "critical failure",
+        },
+    }
+}
+
+fn condition_text(lang: Lang, condition: crate::domain::combat::tags::Condition) -> &'static str {
+    match lang {
+        Lang::Ru => condition.label(),
+        Lang::En => match condition {
+            crate::domain::combat::tags::Condition::СбитСНог => "knocked down",
+            crate::domain::combat::tags::Condition::Ослеплён => "blinded",
+            crate::domain::combat::tags::Condition::Схвачен => "grappled",
+            crate::domain::combat::tags::Condition::Оглушён => "stunned",
+            crate::domain::combat::tags::Condition::Отравлен => "poisoned",
+            crate::domain::combat::tags::Condition::Истощён => "exhausted",
+            crate::domain::combat::tags::Condition::Защищается => "defending",
+        },
+    }
+}
+
+fn range_label(lang: Lang, range: crate::domain::combat::scene::Range) -> &'static str {
+    match lang {
+        Lang::Ru => range.label(),
+        Lang::En => match range {
+            crate::domain::combat::scene::Range::Вплотную => "melee",
+            crate::domain::combat::scene::Range::Близко => "close",
+            crate::domain::combat::scene::Range::Далеко => "far",
+            crate::domain::combat::scene::Range::ВнеДосягаемости => "out of reach",
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::combat::grid::Pos;
 
     #[test]
     fn domain_values_are_localized() {
@@ -270,27 +356,33 @@ mod tests {
                 "Гоблин".to_owned()
             }
         };
-        let hit = CombatEvent::Attack {
+        let check = CombatEvent::Check {
             actor: Uuid::from_u128(1),
-            target: Uuid::from_u128(2),
+            target: Some(Uuid::from_u128(2)),
             roll: 17,
-            ac: 12,
-            hit: true,
-            crit: false,
-            damage: 5,
+            ability_mod: 3,
+            total_mod: -6,
+            total: 14,
+            dc: 16,
+            grade: crate::domain::combat::check::Grade::Провал,
         };
-        let text = combat_event(Lang::Ru, &hit, &name);
+        let text = combat_event(Lang::Ru, &check, &name);
         assert!(text.contains("Кейл"));
         assert!(text.contains("Гоблин"));
         assert!(text.contains("17"));
+        assert!(text.contains("16"));
 
-        let moved = CombatEvent::Moved {
+        let damage = CombatEvent::Damage {
             actor: Uuid::from_u128(1),
-            from: Pos::new(1, 1),
-            to: Pos::new(3, 2),
+            target: Uuid::from_u128(2),
+            amount: 5,
+            kind: Some(crate::domain::combat::tags::DamageKind::Огонь),
         };
-        assert!(combat_event(Lang::En, &moved, &name).contains("(3, 2)"));
-        assert!(combat_event(Lang::Ru, &moved, &name).contains("(1, 1)"));
+        assert!(combat_event(Lang::Ru, &damage, &name).contains('5'));
+        assert_ne!(
+            combat_event(Lang::Ru, &damage, &name),
+            combat_event(Lang::En, &damage, &name)
+        );
 
         let finished = CombatEvent::Finished {
             outcome: Outcome::Поражение,

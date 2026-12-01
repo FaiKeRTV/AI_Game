@@ -21,6 +21,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::Continue => "Continue",
         Key::Quit => "Quit",
         Key::PanelCharacter => "Abilities",
+        Key::PanelPowers => "Powers",
         Key::Conditions => "Active conditions",
         Key::PanelInventory => "Inventory",
         Key::PanelTime => "Time",
@@ -51,6 +52,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::MasterError => "The Master is unavailable",
         Key::Suggested => "Suggestions",
         Key::EmptyLog => "All quiet. Describe your first action.",
+        Key::EarlierTurns => "Earlier in the campaign:",
         Key::CombatRound => "Round",
         Key::CombatCurrent => "Acting",
         Key::CombatPlayerTurn => "Your turn",
@@ -65,9 +67,12 @@ pub fn tr(key: Key) -> &'static str {
         Key::CombatEndTurn => "End turn",
         Key::CombatVictory => "Victory",
         Key::CombatDefeat => "Defeat",
+        Key::CombatFled => "Escaped",
         Key::CombatFinished => "Combat is over",
         Key::CombatNoEncounter => "No combat",
-        Key::CombatHint => "Click a highlighted cell to move, an adjacent enemy to attack.",
+        Key::CombatHint => {
+            "Describe your action in words: \"hit the goblin in the knee\", \"retreat\", \"use a potion\"."
+        }
         Key::CombatEnemies => "Enemies",
         Key::EventAttack => "Attack",
         Key::EventHit => "hit",
@@ -83,6 +88,13 @@ pub fn tr(key: Key) -> &'static str {
         Key::JournalNpcs => "Acquaintances",
         Key::JournalDiary => "Diary",
         Key::JournalCodex => "Codex",
+        Key::JournalChronicle => "Chronicle",
+        Key::SpellbookWindow => "Spellbook",
+        Key::SpellbookEmpty => "The hero knows no powers yet.",
+        Key::SpellbookHint => {
+            "Learned spells and techniques live here. In combat describe the action in words: \"use the name\"."
+        }
+        Key::SpellbookDamage => "Damage type",
         Key::QuestActive => "active",
         Key::QuestDone => "completed",
         Key::QuestFailed => "failed",
@@ -93,6 +105,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::NoQuests => "No quests yet.",
         Key::NoNpcs => "No acquaintances yet.",
         Key::NoDiary => "The diary is empty.",
+        Key::NoChronicle => "The chronicle is empty.",
         Key::ObjectiveProgress => "Objective",
         Key::CodexBook => "Codex",
         Key::CodexSearch => "Search",
@@ -122,6 +135,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::EventNpcMet => "New acquaintance",
         Key::EventLevelUp => "New level",
         Key::EventFactRecorded => "Remembered",
+        Key::EventPowerLearned => "Power learned",
         Key::EventDiaryEntry => "Diary entry",
         Key::EventCombatStarted => "Combat started",
         Key::EventCombatEnded => "Combat ended",

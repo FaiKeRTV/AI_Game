@@ -3,23 +3,19 @@
 //! `apply` работает на клоне состояния: любая отклонённая операция отменяет
 //! весь блок, поэтому атомарность не требует отдельной симуляции.
 
-use std::collections::HashSet;
-
 use uuid::Uuid;
 
-use super::character::Ability;
 use super::codex::CodexKind;
-use super::combat::grid::{MAX_HEIGHT, MAX_WIDTH};
 use super::combat::{
-    CombatError, CombatIntent, Combatant, DEFAULT_SPEED, Encounter, Grid, Outcome, Pos, Side,
-    Terrain,
+    ActionProposal, AvailableResources, CombatError, Combatant, DamageKind, Encounter, Outcome,
+    Range, ResourcePower, SceneFacts, Side, Tag,
 };
 use super::diary::DiaryKind;
 use super::events::SystemEvent;
 use super::journal::{Attitude, QuestStatus};
 use super::memory::FactSource;
 use super::state::GameState;
-use crate::rules::Dice;
+use crate::rules::{Dice, close_chapter, tags_from};
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ItemSpec {
@@ -72,6 +68,16 @@ pub struct QuestUpdate {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PowerSpec {
+    pub name: String,
+    #[serde(default)]
+    pub damage_kind: Option<DamageKind>,
+    /// Короткое описание эффекта для книги заклинаний.
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FactSpec {
     pub key: String,
     pub statement: String,
@@ -92,46 +98,42 @@ pub struct EnemySpec {
     pub name: String,
     #[serde(default = "default_enemy_hp")]
     pub hp: i16,
-    #[serde(default = "default_enemy_ac")]
-    pub ac: u8,
-    #[serde(default)]
-    pub attack_bonus: i8,
+    #[serde(default = "default_enemy_level")]
+    pub level: u8,
+    #[serde(default = "default_enemy_abilities")]
+    pub abilities: [u8; 6],
     #[serde(default)]
     pub damage: Option<String>,
-    #[serde(default = "default_enemy_speed")]
-    pub speed: u8,
+    #[serde(default)]
+    pub tags: Vec<Tag>,
+    #[serde(default = "default_enemy_range")]
+    pub range: Range,
+    #[serde(default)]
+    pub morale: i8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CombatSetup {
-    #[serde(default = "default_arena_width")]
-    pub width: u16,
-    #[serde(default = "default_arena_height")]
-    pub height: u16,
     #[serde(default)]
     pub enemies: Vec<EnemySpec>,
     #[serde(default)]
-    pub walls: Vec<Pos>,
+    pub scene: Option<SceneFacts>,
 }
 
 const fn default_enemy_hp() -> i16 {
     7
 }
 
-const fn default_enemy_ac() -> u8 {
-    12
+const fn default_enemy_level() -> u8 {
+    1
 }
 
-const fn default_enemy_speed() -> u8 {
-    DEFAULT_SPEED
+const fn default_enemy_abilities() -> [u8; 6] {
+    [12; 6]
 }
 
-const fn default_arena_width() -> u16 {
-    8
-}
-
-const fn default_arena_height() -> u16 {
-    6
+fn default_enemy_range() -> Range {
+    Range::Близко
 }
 
 /// Короткая запись дневника, которую предлагает Мастер (§2).
@@ -142,10 +144,17 @@ pub struct DiaryNoteSpec {
     pub title: String,
     #[serde(default)]
     pub text: String,
+    /// 1–5: в дневник попадают только значимые события (`>= 4`).
+    #[serde(default = "default_note_importance")]
+    pub importance: u8,
 }
 
 fn default_diary_kind() -> DiaryKind {
     DiaryKind::Сюжет
+}
+
+const fn default_note_importance() -> u8 {
+    3
 }
 
 impl Default for DiaryNoteSpec {
@@ -154,6 +163,7 @@ impl Default for DiaryNoteSpec {
             kind: default_diary_kind(),
             title: String::new(),
             text: String::new(),
+            importance: default_note_importance(),
         }
     }
 }
@@ -172,10 +182,12 @@ pub struct StatePatch {
     pub quests_add: Vec<QuestSpec>,
     pub quests_update: Vec<QuestUpdate>,
     pub memory_add: Vec<FactSpec>,
+    /// Новые силы героя: без этой записи он их не знает.
+    pub learn_power: Vec<PowerSpec>,
     pub diary_note: Option<DiaryNoteSpec>,
     pub start_combat: Option<CombatSetup>,
-    pub combat_intent: Option<CombatIntent>,
-    /// Отыграть очередь врагов по фолбэку: движок сам делает их ходы.
+    pub combat_proposal: Option<ActionProposal>,
+    /// Отыграть очередь врагов: движок сам делает их ходы.
     pub combat_auto: bool,
 }
 
@@ -189,6 +201,8 @@ pub enum PatchReject {
     Journal(String),
     #[error("память: {0}")]
     Memory(String),
+    #[error("сила: {0}")]
+    Power(String),
     #[error("бой: {0}")]
     Combat(String),
     #[error("локация не может быть пустой")]
@@ -281,6 +295,14 @@ impl StatePatch {
             if location.is_empty() {
                 rejects.push(PatchReject::EmptyLocation);
             } else {
+                // Уходя из локации, сворачиваем её события в главу хроники.
+                let previous = state.location().to_owned();
+                let now = state.time();
+                let from = state.chronicle().cursor();
+                let entries = state.diary().entries().to_vec();
+                close_chapter(state.chronicle_mut(), &entries, &previous, from, now);
+                state.chronicle_mut().set_cursor(now);
+
                 state.set_location(location);
                 events.push(SystemEvent::MovedTo {
                     location: location.to_owned(),
@@ -398,10 +420,39 @@ impl StatePatch {
             );
         }
 
-        if let Some(note) = self.diary_note {
+        for power in self.learn_power {
+            match state
+                .powers_mut()
+                .add(&power.name, power.damage_kind, &power.description)
+            {
+                Ok(true) => {
+                    events.push(SystemEvent::PowerLearned {
+                        name: power.name.clone(),
+                    });
+                    let at = state.time();
+                    let location = state.location().to_owned();
+                    state.diary_mut().push(
+                        at,
+                        DiaryKind::Сюжет,
+                        &power.name,
+                        "Новая сила",
+                        Some(&location),
+                        false,
+                    );
+                }
+                Ok(false) => {}
+                Err(error) => rejects.push(PatchReject::Power(error.to_string())),
+            }
+        }
+
+        // Дневник — не лог: записываем только значимые события.
+        if let Some(note) = self.diary_note
+            && note.importance >= 4
+        {
             let at = state.time();
             let location = state.location().to_owned();
             let title = note.title.clone();
+            let text = note.text.clone();
             state.diary_mut().push(
                 at,
                 note.kind,
@@ -410,6 +461,15 @@ impl StatePatch {
                 Some(&location),
                 false,
             );
+
+            // Значимая заметка становится главой хроники: её увидит Мастер
+            // даже спустя сотни ходов.
+            let mut tags = tags_from(&title);
+            tags.extend(tags_from(&text));
+            state
+                .chronicle_mut()
+                .push(&title, &text, &location, tags, at, at, note.importance);
+
             events.push(SystemEvent::DiaryEntry { title });
         }
 
@@ -440,29 +500,19 @@ impl StatePatch {
                         events.push(SystemEvent::CombatStarted {
                             enemies: enemy_count,
                         });
-                        let location = state.location().to_owned();
-                        let at = state.time();
-                        state.diary_mut().push(
-                            at,
-                            DiaryKind::Бой,
-                            "Бой",
-                            "Бой начался",
-                            Some(&location),
-                            true,
-                        );
                     }
                     Err(error) => rejects.push(PatchReject::Combat(error.to_string())),
                 }
             }
         }
 
-        if let Some(intent) = self.combat_intent {
+        if let Some(proposal) = self.combat_proposal {
             match state.take_encounter() {
                 None => rejects.push(PatchReject::Combat("бой не идёт".to_owned())),
                 Some(mut encounter) => {
                     let result = {
                         let rng = state.rng_mut();
-                        encounter.execute(intent, &mut *rng)
+                        encounter.execute(proposal, &mut *rng)
                     };
 
                     match result {
@@ -493,18 +543,6 @@ impl StatePatch {
                     rejects.push(PatchReject::Combat(reject.to_string()));
                     break;
                 }
-
-                // Фолбэк может не завершить ход сам — двигаем очередь вручную.
-                if !encounter.is_finished()
-                    && let Some(actor) = encounter.current().map(Combatant::id)
-                {
-                    let rng = state.rng_mut();
-                    if let Err(reject) = encounter.execute(CombatIntent::end_turn(actor), &mut *rng)
-                    {
-                        rejects.push(PatchReject::Combat(reject.to_string()));
-                        break;
-                    }
-                }
             }
             settle_encounter(state, encounter, &mut events);
         }
@@ -532,95 +570,128 @@ fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Ve
             .count();
         let location = state.location().to_owned();
         let at = state.time();
-        match outcome {
-            Outcome::Победа => {
-                let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
-                if let Some(level) = state.character_mut().gain_xp(xp) {
-                    events.push(SystemEvent::LevelUp { level });
-                }
-                state
-                    .diary_mut()
-                    .push(at, DiaryKind::Бой, "Бой", "Победа", Some(&location), true);
-            }
-            Outcome::Поражение => {
-                state.diary_mut().push(
-                    at,
-                    DiaryKind::Бой,
-                    "Бой",
-                    "Поражение",
-                    Some(&location),
-                    true,
-                );
+        let notable = notable_encounter(state, &encounter);
+
+        if outcome == Outcome::Победа {
+            let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
+            if let Some(level) = state.character_mut().gain_xp(xp) {
+                events.push(SystemEvent::LevelUp { level });
             }
         }
+
+        // Дневник — не боевой лог: рядовая стычка туда не попадает.
+        if notable {
+            let text = match outcome {
+                Outcome::Победа => "Победа",
+                Outcome::Поражение => "Поражение",
+                Outcome::Бегство => "Бегство",
+            };
+            state
+                .diary_mut()
+                .push(at, DiaryKind::Бой, "Бой", text, Some(&location), true);
+
+            // Значимый бой остаётся в хронике глав как отдельная глава.
+            let enemies: Vec<&str> = encounter
+                .combatants()
+                .iter()
+                .filter(|combatant| combatant.side() == Side::Враг)
+                .map(Combatant::name)
+                .collect();
+            let summary = if enemies.is_empty() {
+                text.to_owned()
+            } else {
+                format!("{text}: {}", enemies.join(", "))
+            };
+            let mut tags = tags_from(&summary);
+            tags.extend(tags_from(&location));
+            state
+                .chronicle_mut()
+                .push("Бой", &summary, &location, tags, at, at, 4);
+        }
+
         events.push(SystemEvent::CombatEnded { rounds, outcome });
     }
+
+    // Здоровье героя в бою живёт в `Combatant`; после каждого шага переносим
+    // его в персонажа, чтобы верхняя полоска и сейв были актуальны.
+    if let Some(player) = encounter
+        .combatants()
+        .iter()
+        .find(|combatant| combatant.side() == Side::Игрок)
+    {
+        state
+            .character_mut()
+            .set_hp(u16::try_from(player.hp().max(0)).unwrap_or(0));
+    }
+
     state.set_encounter(encounter);
+}
+
+/// Значимый бой: поражение, сильный враг или превосходящие силы.
+fn notable_encounter(state: &GameState, encounter: &Encounter) -> bool {
+    if encounter.outcome() == Some(Outcome::Поражение) {
+        return true;
+    }
+
+    let player_level = u16::from(state.character().level());
+    let enemies: Vec<&Combatant> = encounter
+        .combatants()
+        .iter()
+        .filter(|combatant| combatant.side() == Side::Враг)
+        .collect();
+    let total: u16 = enemies.iter().map(|enemy| u16::from(enemy.level())).sum();
+
+    enemies
+        .iter()
+        .any(|enemy| u16::from(enemy.level()) >= player_level.saturating_add(2))
+        || total >= player_level.saturating_add(4)
 }
 
 fn build_encounter(state: &mut GameState, setup: &CombatSetup) -> Result<Encounter, CombatError> {
     let hero = state.character().clone();
-    let width = setup.width.clamp(3, MAX_WIDTH);
-    let height = setup.height.clamp(3, MAX_HEIGHT);
-    let mut grid = Grid::arena(width, height)?;
-    for wall in &setup.walls {
-        if grid.contains(*wall) {
-            grid.set(*wall, Terrain::Стена)?;
-        }
-    }
-
-    let cells = grid.passable_cells();
-    let mut used = HashSet::new();
-    let player_pos = *cells.first().ok_or(CombatError::BadPosition {
-        pos: Pos::new(0, 0),
-    })?;
-    used.insert(player_pos);
-
-    let dexterity = hero.modifier(Ability::Dexterity);
-    let strength = hero.modifier(Ability::Strength);
-    let max_hp = i16::try_from(hero.max_hp()).unwrap_or(i16::MAX);
-    let player = Combatant::new(
+    let player = Combatant::from_character(
         Uuid::from_u128(1),
-        hero.name(),
-        Side::Игрок,
-        max_hp,
-        hero.ac(),
-        strength.max(dexterity),
-        Dice::new(1, 8, strength)?,
-        DEFAULT_SPEED,
-        player_pos,
-    )
-    .with_initiative_bonus(dexterity)
-    .with_hp(i16::try_from(hero.hp()).unwrap_or(0));
+        &hero,
+        Dice::new(1, 8, hero.modifier(super::character::Ability::Strength))?,
+        Range::Вплотную,
+    );
 
     let mut combatants = vec![player];
     for (index, enemy) in setup.enemies.iter().enumerate() {
-        let pos = *cells.iter().rev().find(|pos| !used.contains(pos)).ok_or(
-            CombatError::BadPosition {
-                pos: Pos::new(0, 0),
-            },
-        )?;
-        used.insert(pos);
-
         let damage = match enemy.damage.as_deref() {
             Some(text) => Dice::parse(text)?,
             None => Dice::default(),
         };
-        combatants.push(Combatant::new(
-            Uuid::from_u128(100 + index as u128),
-            enemy.name.clone(),
-            Side::Враг,
-            enemy.hp,
-            enemy.ac,
-            enemy.attack_bonus,
-            damage,
-            enemy.speed,
-            pos,
+        combatants.push(
+            Combatant::new(
+                Uuid::from_u128(100 + index as u128),
+                enemy.name.clone(),
+                Side::Враг,
+                enemy.hp,
+                enemy.abilities,
+                enemy.level,
+                damage,
+                enemy.range,
+            )
+            .with_tags(enemy.tags.clone())
+            .with_morale(enemy.morale),
+        );
+    }
+
+    let scene = setup
+        .scene
+        .clone()
+        .unwrap_or_else(|| SceneFacts::new(state.location()));
+    let mut resources = AvailableResources::from_inventory(state.inventory());
+    for power in state.powers().all() {
+        resources.powers.push(ResourcePower::new(
+            power.name(),
+            None,
+            power.damage_kind(),
         ));
     }
 
-    let rng = state.rng_mut();
-    Encounter::new(grid, combatants, &mut *rng)
+    Encounter::new(scene, combatants, resources)
 }
 
 #[cfg(test)]
@@ -640,14 +711,13 @@ mod tests {
         let mut state = state();
         let started = StatePatch {
             start_combat: Some(CombatSetup {
-                width: 8,
-                height: 5,
                 enemies: vec![EnemySpec {
                     name: "Гоблин".to_owned(),
                     hp: 1,
+                    level: 5,
                     ..EnemySpec::default()
                 }],
-                walls: Vec::new(),
+                ..CombatSetup::default()
             }),
             ..StatePatch::default()
         };
@@ -670,9 +740,9 @@ mod tests {
             let Some(actor) = encounter.current().map(|combatant| combatant.id()) else {
                 break;
             };
-            let intent = crate::rules::combat::ai_fallback::decide(encounter, actor);
+            let proposal = crate::rules::combat::enemy::decide(encounter, actor);
             let step = StatePatch {
-                combat_intent: Some(intent),
+                combat_proposal: Some(proposal),
                 ..StatePatch::default()
             };
             step.apply(&mut state).expect("намерение легально");
@@ -697,18 +767,254 @@ mod tests {
     }
 
     #[test]
-    fn combat_auto_plays_enemy_turns() {
+    fn routine_combat_is_not_written_to_diary() {
         let mut state = state();
         StatePatch {
             start_combat: Some(CombatSetup {
-                width: 8,
-                height: 5,
                 enemies: vec![EnemySpec {
                     name: "Гоблин".to_owned(),
                     hp: 1,
                     ..EnemySpec::default()
                 }],
-                walls: Vec::new(),
+                ..CombatSetup::default()
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой начался");
+
+        for _ in 0..60 {
+            let Some(encounter) = state.encounter() else {
+                break;
+            };
+            if encounter.is_finished() {
+                break;
+            }
+            let Some(actor) = encounter.current().map(|combatant| combatant.id()) else {
+                break;
+            };
+            let proposal = crate::rules::combat::enemy::decide(encounter, actor);
+            StatePatch {
+                combat_proposal: Some(proposal),
+                ..StatePatch::default()
+            }
+            .apply(&mut state)
+            .expect("намерение легально");
+        }
+
+        assert!(state.encounter().is_some_and(|encounter| encounter.is_finished()));
+        assert!(
+            state
+                .diary()
+                .entries()
+                .iter()
+                .all(|entry| entry.title() != "Бой"),
+            "рядовая стычка не попадает в дневник"
+        );
+        assert!(
+            state.chronicle().is_empty(),
+            "рядовая стычка не создаёт главу хроники"
+        );
+    }
+
+    #[test]
+    fn leaving_a_location_closes_a_chapter() {
+        let mut state = state();
+        let home = state.location().to_owned();
+        StatePatch {
+            quests_add: vec![QuestSpec {
+                title: "Найти кузнеца".to_owned(),
+                objectives: Vec::new(),
+            }],
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("квест принят");
+        assert!(state.chronicle().is_empty());
+
+        StatePatch {
+            location: Some("Лес".to_owned()),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("переход легален");
+
+        assert_eq!(state.chronicle().len(), 1);
+        let chapter = state.chronicle().last().expect("глава закрыта");
+        assert_eq!(chapter.location(), home);
+        assert!(chapter.summary().contains("Найти кузнеца"));
+    }
+
+    #[test]
+    fn unknown_invented_spell_is_rejected_until_learned() {
+        let mut state = state();
+        StatePatch {
+            start_combat: Some(CombatSetup {
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    ..EnemySpec::default()
+                }],
+                ..CombatSetup::default()
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой начался");
+
+        let player = state
+            .encounter()
+            .expect("бой на месте")
+            .combatants()
+            .iter()
+            .find(|combatant| combatant.side() == Side::Игрок)
+            .expect("герой в бою")
+            .id();
+        let proposal =
+            crate::rules::combat::parse::parse("применить ледяную иглу", player, state.encounter().expect("бой"));
+
+        let rejects = StatePatch {
+            combat_proposal: Some(proposal),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect_err("неизвестную силу применить нельзя");
+        assert!(
+            rejects
+                .iter()
+                .any(|reject| matches!(reject, PatchReject::Combat(_))),
+            "движок отклоняет силу, которой герой не знает"
+        );
+    }
+
+    #[test]
+    fn learned_power_is_usable_in_combat() {
+        let mut state = state();
+        let applied = StatePatch {
+            learn_power: vec![PowerSpec {
+                name: "Ледяная игла".to_owned(),
+                damage_kind: Some(DamageKind::Холод),
+                description: "Ледяной снаряд".to_owned(),
+            }],
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("сила изучена");
+        assert!(applied.events.iter().any(
+            |event| matches!(event, SystemEvent::PowerLearned { name } if name == "Ледяная игла")
+        ));
+        assert_eq!(state.powers().len(), 1);
+
+        StatePatch {
+            start_combat: Some(CombatSetup {
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    ..EnemySpec::default()
+                }],
+                ..CombatSetup::default()
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой начался");
+
+        let encounter = state.encounter().expect("бой на месте");
+        assert!(
+            encounter.resources().find_power("Ледяная игла").is_some(),
+            "изученная сила попадает в ресурсы боя"
+        );
+        let player = encounter
+            .combatants()
+            .iter()
+            .find(|combatant| combatant.side() == Side::Игрок)
+            .expect("герой в бою")
+            .id();
+        let proposal =
+            crate::rules::combat::parse::parse("применить ледяную иглу", player, encounter);
+        assert_eq!(proposal.kind, crate::domain::ActionKind::ПрименитьСилу);
+        assert_eq!(proposal.damage_kind, Some(DamageKind::Холод));
+
+        StatePatch {
+            combat_proposal: Some(proposal),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("изученная сила легальна");
+    }
+
+    #[test]
+    fn significant_note_becomes_a_chapter() {
+        let mut state = state();
+        StatePatch {
+            diary_note: Some(DiaryNoteSpec {
+                kind: DiaryKind::Сюжет,
+                title: "Клятва у моста".to_owned(),
+                text: "Герой поклялся вернуть меч стражнику".to_owned(),
+                importance: 5,
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("заметка записана");
+
+        let chapter = state.chronicle().last().expect("глава есть");
+        assert_eq!(chapter.title(), "Клятва у моста");
+        assert_eq!(chapter.importance(), 5);
+        assert!(chapter.tags().iter().any(|tag| tag == "клятва"));
+    }
+
+    #[test]
+    fn diary_keeps_only_significant_notes() {
+        let mut state = state();
+        StatePatch {
+            diary_note: Some(DiaryNoteSpec {
+                kind: DiaryKind::Находка,
+                title: "Ржавый ключ".to_owned(),
+                text: "Обычная находка".to_owned(),
+                importance: 3,
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("патч валиден");
+        assert!(
+            state
+                .diary()
+                .entries()
+                .iter()
+                .all(|entry| entry.title() != "Ржавый ключ")
+        );
+
+        StatePatch {
+            diary_note: Some(DiaryNoteSpec {
+                kind: DiaryKind::Находка,
+                title: "Клинок Зари".to_owned(),
+                text: "Легендарный клинок".to_owned(),
+                importance: 5,
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("патч валиден");
+        assert!(
+            state
+                .diary()
+                .entries()
+                .iter()
+                .any(|entry| entry.title() == "Клинок Зари")
+        );
+    }
+
+    #[test]
+    fn combat_auto_plays_enemy_turns() {
+        let mut state = state();
+        StatePatch {
+            start_combat: Some(CombatSetup {
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    hp: 1,
+                    ..EnemySpec::default()
+                }],
+                ..CombatSetup::default()
             }),
             ..StatePatch::default()
         }

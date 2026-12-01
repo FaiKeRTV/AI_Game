@@ -8,9 +8,9 @@ use serde::Deserialize;
 
 use crate::domain::patch::{
     CombatSetup, DiaryNoteSpec, FactSpec, ItemSpec, NpcSpec, ObjectiveProgress, ObjectiveSpec,
-    QuestSpec, QuestUpdate, StatePatch,
+    PowerSpec, QuestSpec, QuestUpdate, StatePatch,
 };
-use crate::domain::{Attitude, CombatIntent, DiaryKind, QuestStatus};
+use crate::domain::{ActionProposal, Attitude, DamageKind, DiaryKind, QuestStatus};
 
 use super::master::WorldDraft;
 
@@ -51,8 +51,18 @@ pub struct RawPatch {
     pub quests_add: Vec<RawQuestAdd>,
     pub quests_update: Vec<RawQuestUpdate>,
     pub memory_add: Vec<FactSpec>,
+    pub learn_power: Vec<RawPower>,
     pub start_combat: Option<CombatSetup>,
-    pub combat_intent: Option<CombatIntent>,
+    pub combat_proposal: Option<ActionProposal>,
+}
+
+/// Новая сила героя из ответа Мастера.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RawPower {
+    pub name: String,
+    pub damage_kind: Option<String>,
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -86,6 +96,7 @@ pub struct RawDiaryNote {
     pub kind: Option<String>,
     pub title: String,
     pub text: String,
+    pub importance: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -149,9 +160,27 @@ impl RawPatch {
                 })
                 .collect(),
             memory_add: self.memory_add,
+            learn_power: self
+                .learn_power
+                .into_iter()
+                .filter_map(|power| {
+                    let name = power.name.trim().to_owned();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    Some(PowerSpec {
+                        name,
+                        damage_kind: power
+                            .damage_kind
+                            .as_deref()
+                            .and_then(damage_kind_from),
+                        description: power.description,
+                    })
+                })
+                .collect(),
             diary_note: None,
             start_combat: self.start_combat,
-            combat_intent: self.combat_intent,
+            combat_proposal: self.combat_proposal,
             combat_auto: false,
         }
     }
@@ -182,6 +211,7 @@ impl RawDiaryNote {
                 .unwrap_or(DiaryKind::Сюжет),
             title: self.title,
             text: self.text,
+            importance: self.importance.unwrap_or(3).clamp(1, 5),
         }
     }
 }
@@ -226,6 +256,21 @@ impl RawWorld {
                 .collect(),
             facts: self.facts,
         })
+    }
+}
+
+pub fn damage_kind_from(value: &str) -> Option<DamageKind> {
+    match value.trim().to_lowercase().as_str() {
+        "огонь" | "fire" | "flame" | "burn" => Some(DamageKind::Огонь),
+        "холод" | "cold" | "ice" | "frost" => Some(DamageKind::Холод),
+        "электричество" | "молния" | "lightning" | "electric" => Some(DamageKind::Электричество),
+        "яд" | "poison" => Some(DamageKind::Яд),
+        "свет" | "light" | "radiant" => Some(DamageKind::Свет),
+        "тьма" | "dark" | "necrotic" => Some(DamageKind::Тьма),
+        "дробящий" | "bludgeoning" => Some(DamageKind::Дробящий),
+        "режущий" | "slashing" => Some(DamageKind::Режущий),
+        "колющий" | "piercing" => Some(DamageKind::Колющий),
+        _ => None,
     }
 }
 
@@ -418,6 +463,23 @@ mod tests {
         let note = reply.diary_note.expect("запись есть").into_spec();
         assert_eq!(note.kind, DiaryKind::Находка);
         assert_eq!(reply.dice_requests[0].dc, Some(13));
+    }
+
+    #[test]
+    fn learn_power_is_parsed_with_damage_kind() {
+        let raw = r#"{
+            "narrative": "Холод сгущается в ладони.",
+            "state_patch": {"learn_power": [{"name": "Ледяная игла", "damage_kind": "cold", "description": "Ледяной снаряд"}]}
+        }"#;
+        let patch = parse_turn(raw)
+            .expect("разобран")
+            .state_patch
+            .expect("патч есть")
+            .into_patch();
+        assert_eq!(patch.learn_power.len(), 1);
+        assert_eq!(patch.learn_power[0].name, "Ледяная игла");
+        assert_eq!(patch.learn_power[0].damage_kind, Some(DamageKind::Холод));
+        assert_eq!(patch.learn_power[0].description, "Ледяной снаряд");
     }
 
     #[test]

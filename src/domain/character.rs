@@ -3,13 +3,19 @@
 //! Инварианты: характеристики `1..=20`, `0 <= hp <= max_hp`, уровень `>= 1`.
 //! Обойти их снаружи нельзя — поля приватные, мутация только методами.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Ability {
+    #[serde(alias = "str", alias = "сила")]
     Strength,
+    #[serde(alias = "dex", alias = "ловкость")]
     Dexterity,
+    #[serde(alias = "con", alias = "телосложение")]
     Constitution,
+    #[serde(alias = "int", alias = "интеллект")]
     Intelligence,
+    #[serde(alias = "wis", alias = "мудрость")]
     Wisdom,
+    #[serde(alias = "cha", alias = "харизма")]
     Charisma,
 }
 
@@ -129,6 +135,11 @@ impl Character {
         ((score - 10) / 2) as i8
     }
 
+    /// Синхронизирует здоровье с боем: значение всегда в границах `0..=max_hp`.
+    pub fn set_hp(&mut self, hp: u16) {
+        self.hp = hp.min(self.max_hp);
+    }
+
     /// Наносит урон, возвращая фактически снятое здоровье.
     pub fn take_damage(&mut self, amount: u16) -> u16 {
         let applied = amount.min(self.hp);
@@ -199,6 +210,17 @@ mod tests {
         assert_eq!(hero.heal(100), 45);
         assert_eq!(hero.hp(), 45);
         assert_eq!(hero.heal(1), 0);
+    }
+
+    #[test]
+    fn set_hp_is_clamped_to_max() {
+        let mut hero = hero();
+        hero.set_hp(10);
+        assert_eq!(hero.hp(), 10);
+        hero.set_hp(999);
+        assert_eq!(hero.hp(), 45);
+        hero.set_hp(0);
+        assert!(hero.is_down());
     }
 
     #[test]

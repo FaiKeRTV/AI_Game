@@ -3,12 +3,19 @@
 use eframe::egui;
 
 use crate::domain::GameState;
+use crate::domain::combat::Side;
 use crate::i18n::{self, Key, Lang};
 
-/// Возвращает `true`, если нажата кнопка журнала.
-pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> bool {
+/// Кнопки верхней строки: журнал и книга заклинаний.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusBarAction {
+    pub journal: bool,
+    pub spellbook: bool,
+}
+
+pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction {
     let hero = state.character();
-    let mut journal_clicked = false;
+    let mut action = StatusBarAction::default();
 
     ui.horizontal(|ui| {
         ui.strong(hero.name());
@@ -20,10 +27,27 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> bool {
         ));
         ui.separator();
 
-        let ratio = if hero.max_hp() == 0 {
+        // В бою здоровье живёт в `Combatant`; полоска обязана меняться сразу.
+        let (hp, max_hp) = state
+            .encounter()
+            .and_then(|encounter| {
+                encounter
+                    .combatants()
+                    .iter()
+                    .find(|combatant| combatant.side() == Side::Игрок)
+            })
+            .map(|combatant| (combatant.hp(), combatant.max_hp()))
+            .unwrap_or_else(|| {
+                (
+                    i16::try_from(hero.hp()).unwrap_or(i16::MAX),
+                    i16::try_from(hero.max_hp()).unwrap_or(i16::MAX),
+                )
+            });
+
+        let ratio = if max_hp <= 0 {
             0.0
         } else {
-            f32::from(hero.hp()) / f32::from(hero.max_hp())
+            f32::from(hp) / f32::from(max_hp)
         };
         ui.add(
             egui::ProgressBar::new(ratio)
@@ -31,8 +55,8 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> bool {
                 .text(format!(
                     "{} {}/{}",
                     i18n::t(lang, Key::StatusHp),
-                    hero.hp(),
-                    hero.max_hp()
+                    hp,
+                    max_hp
                 )),
         );
 
@@ -52,9 +76,12 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> bool {
         ));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            journal_clicked = ui.button(i18n::t(lang, Key::JournalWindow)).clicked();
+            action.journal = ui.button(i18n::t(lang, Key::JournalWindow)).clicked();
+            action.spellbook = ui
+                .button(i18n::t(lang, Key::SpellbookWindow))
+                .clicked();
         });
     });
 
-    journal_clicked
+    action
 }

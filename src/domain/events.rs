@@ -3,32 +3,50 @@
 use uuid::Uuid;
 
 use super::combat::encounter::Outcome;
-use super::combat::grid::Pos;
+use super::combat::scene::Range;
+use super::combat::tags::{Condition, DamageKind};
+use super::combat::check::Grade;
 use super::journal::QuestStatus;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CombatEvent {
-    Attack {
+    /// Проверка действия: всё, что нужно показать игроку и пересказать ИИ.
+    Check {
+        actor: Uuid,
+        target: Option<Uuid>,
+        roll: u8,
+        ability_mod: i8,
+        total_mod: i8,
+        total: i16,
+        dc: u8,
+        grade: Grade,
+    },
+    Damage {
         actor: Uuid,
         target: Uuid,
-        roll: u8,
-        ac: i16,
-        hit: bool,
-        crit: bool,
-        damage: u16,
+        amount: u16,
+        kind: Option<DamageKind>,
     },
-    Moved {
-        actor: Uuid,
-        from: Pos,
-        to: Pos,
+    Condition {
+        target: Uuid,
+        condition: Condition,
+        applied: bool,
     },
-    Dodged {
+    RangeChanged {
         actor: Uuid,
+        range: Range,
+    },
+    ResourceSpent {
+        actor: Uuid,
+        what: String,
     },
     TurnEnded {
         actor: Uuid,
     },
     Down {
+        actor: Uuid,
+    },
+    Fled {
         actor: Uuid,
     },
     Finished {
@@ -48,6 +66,7 @@ pub enum SystemEvent {
     NpcMet { name: String },
     LevelUp { level: u8 },
     FactRecorded { key: String },
+    PowerLearned { name: String },
     DiaryEntry { title: String },
     CombatStarted { enemies: u8 },
     CombatEnded { rounds: u32, outcome: Outcome },

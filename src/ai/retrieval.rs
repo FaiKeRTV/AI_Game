@@ -8,10 +8,15 @@ use uuid::Uuid;
 
 use crate::domain::GameState;
 use crate::domain::journal::QuestStatus;
+use crate::domain::Chapter;
 
 pub const DEFAULT_BUDGET: usize = 6000;
 pub const RECENT_TURNS: usize = 6;
 const MIN_BUDGET: usize = 400;
+/// Сколько символов сводки главы попадает в промпт.
+const CHAPTER_LINE_CHARS: usize = 180;
+/// Сколько релевантных глав подтягивать помимо последней.
+const RELEVANT_CHAPTERS: usize = 2;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BuiltContext {
@@ -66,6 +71,31 @@ pub fn build(state: &GameState, recent: &[String], budget: usize) -> BuiltContex
         }
     }
 
+    // Хроника: последняя глава всегда, релевантные — по локации и последней реплике.
+    let chronicle = state.chronicle();
+    let query = recent.last().map(String::as_str).unwrap_or_default();
+    let mut chapters: Vec<&Chapter> = Vec::new();
+    if let Some(last) = chronicle.last() {
+        chapters.push(last);
+    }
+    for chapter in chronicle.relevant(state.location(), query, RELEVANT_CHAPTERS) {
+        if chapters.iter().any(|picked| picked.id() == chapter.id()) {
+            continue;
+        }
+        chapters.push(chapter);
+    }
+    if !chapters.is_empty() {
+        lines.push("Хроника:".to_owned());
+        for chapter in chapters {
+            lines.push(format!(
+                "- [день {}] {}: {}",
+                chapter.from().day(),
+                chapter.title(),
+                clip(chapter.summary(), CHAPTER_LINE_CHARS)
+            ));
+        }
+    }
+
     if !recent.is_empty() {
         lines.push("Последние ходы:".to_owned());
         let start = recent.len().saturating_sub(RECENT_TURNS);
@@ -106,6 +136,14 @@ pub fn build(state: &GameState, recent: &[String], budget: usize) -> BuiltContex
     }
 
     BuiltContext { text, fact_ids }
+}
+
+fn clip(text: &str, limit: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= limit {
+        return trimmed.to_owned();
+    }
+    trimmed.chars().take(limit).collect()
 }
 
 #[cfg(test)]
@@ -182,6 +220,27 @@ mod tests {
 
         let built = build(&state, &[], 20_000);
         assert_eq!(built.fact_ids.first(), Some(&pinned));
+    }
+
+    #[test]
+    fn chronicle_reaches_the_master() {
+        let mut state = state();
+        let note = crate::domain::patch::DiaryNoteSpec {
+            kind: crate::domain::DiaryKind::Сюжет,
+            title: "Клятва у моста".to_owned(),
+            text: "Герой поклялся вернуть меч стражнику".to_owned(),
+            importance: 5,
+        };
+        StatePatch {
+            diary_note: Some(note),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("заметка записана");
+
+        let built = build(&state, &["Вернуться к мосту".to_owned()], DEFAULT_BUDGET);
+        assert!(built.text.contains("Хроника"));
+        assert!(built.text.contains("Клятва у моста"));
     }
 
     #[test]

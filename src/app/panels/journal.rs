@@ -13,6 +13,7 @@ pub enum JournalTab {
     Quests,
     Npcs,
     Diary,
+    Chronicle,
     Codex,
 }
 
@@ -53,6 +54,7 @@ pub fn show(
                     (JournalTab::Quests, Key::JournalQuests),
                     (JournalTab::Npcs, Key::JournalNpcs),
                     (JournalTab::Diary, Key::JournalDiary),
+                    (JournalTab::Chronicle, Key::JournalChronicle),
                     (JournalTab::Codex, Key::JournalCodex),
                 ] {
                     if ui
@@ -76,6 +78,7 @@ pub fn show(
                     JournalTab::Quests => quests(ui, state, lang),
                     JournalTab::Npcs => npcs(ui, state, lang),
                     JournalTab::Diary => diary(ui, state, lang),
+                    JournalTab::Chronicle => chronicle(ui, state, lang),
                     JournalTab::Codex => {
                         if let Some(id) = codex_list(ui, state, lang) {
                             action = Some(JournalAction::OpenCodex(id));
@@ -150,6 +153,28 @@ fn diary(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
             ui.strong(entry.title());
         });
         ui.label(entry.text());
+        ui.separator();
+    }
+}
+
+fn chronicle(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
+    if state.chronicle().is_empty() {
+        ui.weak(i18n::t(lang, Key::NoChronicle));
+        return;
+    }
+    for chapter in state.chronicle().chapters().iter().rev() {
+        ui.horizontal(|ui| {
+            ui.weak(format!(
+                "{} {}",
+                i18n::t(lang, Key::StatusDay),
+                chapter.from().day()
+            ));
+            ui.strong(chapter.title());
+        });
+        if !chapter.location().is_empty() {
+            ui.weak(chapter.location());
+        }
+        ui.label(chapter.summary());
         ui.separator();
     }
 }

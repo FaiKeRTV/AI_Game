@@ -4,14 +4,17 @@
 //! и нужны самому движку.
 
 use super::character::Character;
+use super::chronicle::Chronicle;
 use super::codex::Codex;
 use super::combat::Encounter;
 use super::diary::Diary;
 use super::events::SystemEvent;
+use super::history::{History, TurnRole};
 use super::inventory::Inventory;
 use super::journal::Journal;
 use super::memory::Memory;
 use super::patch::{PatchReject, StatePatch};
+use super::powers::Powers;
 use super::time::GameTime;
 use crate::rules::SeededRng;
 
@@ -27,6 +30,12 @@ pub struct GameState {
     diary: Diary,
     memory: Memory,
     codex: Codex,
+    #[serde(default)]
+    powers: Powers,
+    #[serde(default)]
+    chronicle: Chronicle,
+    #[serde(default)]
+    history: History,
     encounter: Option<Encounter>,
     time: GameTime,
     location: String,
@@ -43,6 +52,9 @@ impl GameState {
             diary: Diary::default(),
             memory: Memory::default(),
             codex: Codex::default(),
+            powers: Powers::default(),
+            chronicle: Chronicle::default(),
+            history: History::default(),
             encounter: None,
             time: GameTime::start(),
             location: DEFAULT_LOCATION.to_owned(),
@@ -106,6 +118,37 @@ impl GameState {
 
     pub(crate) fn codex_mut(&mut self) -> &mut Codex {
         &mut self.codex
+    }
+
+    pub fn powers(&self) -> &Powers {
+        &self.powers
+    }
+
+    pub(crate) fn powers_mut(&mut self) -> &mut Powers {
+        &mut self.powers
+    }
+
+    pub fn chronicle(&self) -> &Chronicle {
+        &self.chronicle
+    }
+
+    pub(crate) fn chronicle_mut(&mut self) -> &mut Chronicle {
+        &mut self.chronicle
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Запоминает ход игрока: короткая память для восстановления повествования.
+    /// Это журнал действий, а не игровая механика, поэтому он не идёт через патч.
+    pub fn record_action(&mut self, action: &str) -> bool {
+        self.history.push(self.time, TurnRole::Игрок, action)
+    }
+
+    /// Запоминает ответ Мастера, чтобы после перезапуска восстановить сцену.
+    pub fn record_reply(&mut self, reply: &str) -> bool {
+        self.history.push(self.time, TurnRole::Мастер, reply)
     }
 
     pub fn encounter(&self) -> Option<&Encounter> {
