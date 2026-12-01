@@ -6,7 +6,7 @@ use super::combat::encounter::Outcome;
 use super::combat::scene::Range;
 use super::combat::tags::{Condition, DamageKind};
 use super::combat::check::Grade;
-use super::journal::QuestStatus;
+use super::journal::{NpcStatus, QuestStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CombatEvent {
@@ -64,6 +64,7 @@ pub enum SystemEvent {
     QuestAccepted { title: String },
     QuestUpdated { title: String, status: QuestStatus },
     NpcMet { name: String },
+    NpcStatusChanged { name: String, status: NpcStatus },
     LevelUp { level: u8 },
     FactRecorded { key: String },
     PowerLearned { name: String },

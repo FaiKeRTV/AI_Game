@@ -12,7 +12,7 @@ use super::combat::{
 };
 use super::diary::DiaryKind;
 use super::events::SystemEvent;
-use super::journal::{Attitude, QuestStatus};
+use super::journal::{Attitude, NpcStatus, QuestStatus};
 use super::memory::FactSource;
 use super::state::GameState;
 use crate::rules::{Dice, close_chapter, tags_from};
@@ -35,6 +35,14 @@ pub struct NpcSpec {
     pub attitude: Attitude,
     #[serde(default)]
     pub location: Option<String>,
+}
+
+/// Смена судьбы NPC: смерть и исчезновение фиксируются состоянием.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NpcUpdate {
+    pub name: String,
+    #[serde(default)]
+    pub status: NpcStatus,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -179,6 +187,7 @@ pub struct StatePatch {
     pub add_items: Vec<ItemSpec>,
     pub remove_items: Vec<ItemSpec>,
     pub add_npcs: Vec<NpcSpec>,
+    pub npc_updates: Vec<NpcUpdate>,
     pub quests_add: Vec<QuestSpec>,
     pub quests_update: Vec<QuestUpdate>,
     pub memory_add: Vec<FactSpec>,
@@ -316,6 +325,19 @@ impl StatePatch {
                     Some(location),
                     true,
                 );
+            }
+        }
+
+        for update in self.npc_updates {
+            match state
+                .journal_mut()
+                .set_npc_status(&update.name, update.status)
+            {
+                Ok(()) => events.push(SystemEvent::NpcStatusChanged {
+                    name: update.name,
+                    status: update.status,
+                }),
+                Err(error) => rejects.push(PatchReject::Journal(error.to_string())),
             }
         }
 
@@ -843,6 +865,38 @@ mod tests {
         let chapter = state.chronicle().last().expect("глава закрыта");
         assert_eq!(chapter.location(), home);
         assert!(chapter.summary().contains("Найти кузнеца"));
+    }
+
+    #[test]
+    fn npc_status_is_updated_through_patch() {
+        let mut state = state();
+        StatePatch {
+            add_npcs: vec![NpcSpec {
+                name: "Игнатиус".to_owned(),
+                ..NpcSpec::default()
+            }],
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("NPC заведён");
+
+        let applied = StatePatch {
+            npc_updates: vec![NpcUpdate {
+                name: "Игнатиус".to_owned(),
+                status: NpcStatus::Мёртв,
+            }],
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("статус легален");
+
+        assert!(applied.events.iter().any(
+            |event| matches!(event, SystemEvent::NpcStatusChanged { name, .. } if name == "Игнатиус")
+        ));
+        assert_eq!(
+            state.journal().npc("Игнатиус").expect("NPC есть").status(),
+            NpcStatus::Мёртв
+        );
     }
 
     #[test]

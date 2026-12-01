@@ -4,7 +4,7 @@ use eframe::egui;
 use uuid::Uuid;
 
 use crate::app::text;
-use crate::domain::GameState;
+use crate::domain::{GameState, NpcStatus};
 use crate::i18n::{self, Key, Lang};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +127,9 @@ fn npcs(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
                 ui.weak(npc.role());
             }
             ui.weak(text::attitude(lang, npc.attitude()));
+            if npc.status() != NpcStatus::Жив {
+                ui.weak(text::npc_status(lang, npc.status()));
+            }
         });
         if let Some(location) = npc.location() {
             ui.label(location);

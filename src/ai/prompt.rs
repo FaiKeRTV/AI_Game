@@ -32,6 +32,7 @@ memory_add или start_combat. Не оставляй обещаний «на п
     "add_items": [{"name": "Ключ", "qty": 1, "weight": 0.1}],
     "remove_items": [{"name": "Хлеб", "qty": 1}],
     "add_npcs": [{"name": "Марта", "role": "трактирщица", "attitude": "friendly"}],
+    "npc_update": [{"name": "Игнатиус", "status": "dead"}],
     "quests_add": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать подвал", "target": 1}]}],
     "quests_update": [{"title": "Найти ключ", "status": "completed", "objectives_update": [{"text": "Обыскать подвал", "current": 1}]}],
     "memory_add": [{"key": "ключ найден", "statement": "Ключ найден в подвале", "importance": 4}],
@@ -47,7 +48,15 @@ memory_add или start_combat. Не оставляй обещаний «на п
 - diary_note — только значимые события: легендарный предмет, сильный враг, новый город,
   значимая личность, поворот сюжета. importance 4–5; обычные бои, мелкие находки
   и рутину не записывай;
-- событие, меняющее мир надолго, требует memory_add с машинным key;
+- событие, меняющее мир надолго, требует memory_add с машинным key; повтор
+  того же события пиши с уже существующим key, а не придумывай новый;
+- атака на существо в обычном ходе запрещена: верни start_combat и не описывай
+  смерть, ранение или победу до того, как бой отыгран;
+- смерть или исчезновение NPC фиксируется только через npc_update (alive, dead,
+  missing); без этой записи NPC считается живым;
+- если в тексте названа плата, награда или потеря — в этом же ответе верни
+  gold_delta, add_items или remove_items;
+- если находка или событие закрывает подцель — верни quests_update в этом же ответе;
 - новую силу герой получает только через learn_power: без записи он её не знает
   и не может применить; damage_kind — fire, cold, lightning, poison, radiant,
   dark, bludgeoning, slashing или piercing; description — одна фраза о том,

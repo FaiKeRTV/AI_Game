@@ -9,7 +9,7 @@ use crate::domain::character::Ability;
 use crate::domain::codex::CodexKind;
 use crate::domain::combat::encounter::Outcome;
 use crate::domain::events::{CombatEvent, SystemEvent};
-use crate::domain::journal::{Attitude, QuestStatus};
+use crate::domain::journal::{Attitude, NpcStatus, QuestStatus};
 use crate::domain::time::TimeOfDay;
 use crate::i18n::{self, Key, Lang};
 
@@ -32,6 +32,15 @@ pub fn quest_status(lang: Lang, value: QuestStatus) -> &'static str {
         QuestStatus::Завершён => Key::QuestDone,
         QuestStatus::Провален => Key::QuestFailed,
         QuestStatus::Заброшен => Key::QuestAbandoned,
+    };
+    i18n::t(lang, key)
+}
+
+pub fn npc_status(lang: Lang, value: NpcStatus) -> &'static str {
+    let key = match value {
+        NpcStatus::Жив => Key::NpcAlive,
+        NpcStatus::Мёртв => Key::NpcDead,
+        NpcStatus::Пропал => Key::NpcMissing,
     };
     i18n::t(lang, key)
 }
@@ -108,6 +117,11 @@ pub fn system_event(lang: Lang, event: &SystemEvent) -> String {
         SystemEvent::NpcMet { name } => {
             format!("{}: {name}", i18n::t(lang, Key::EventNpcMet))
         }
+        SystemEvent::NpcStatusChanged { name, status } => format!(
+            "{}: {name} · {}",
+            i18n::t(lang, Key::EventNpcStatus),
+            npc_status(lang, *status)
+        ),
         SystemEvent::LevelUp { level } => {
             format!("{}: {level}", i18n::t(lang, Key::EventLevelUp))
         }

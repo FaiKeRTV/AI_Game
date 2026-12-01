@@ -33,6 +33,15 @@ pub enum Attitude {
     Hostile,
 }
 
+/// Судьба NPC: смерть и исчезновение фиксируются в состоянии, а не в тексте.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NpcStatus {
+    #[default]
+    Жив,
+    Мёртв,
+    Пропал,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Objective {
     text: String,
@@ -94,6 +103,8 @@ pub struct Npc {
     location: Option<String>,
     knows: Vec<String>,
     met: bool,
+    #[serde(default)]
+    status: NpcStatus,
 }
 
 impl Npc {
@@ -124,6 +135,10 @@ impl Npc {
     pub fn met(&self) -> bool {
         self.met
     }
+
+    pub fn status(&self) -> NpcStatus {
+        self.status
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -140,6 +155,8 @@ pub enum JournalError {
     IllegalStatusChange { from: QuestStatus, to: QuestStatus },
     #[error("имя NPC не может быть пустым")]
     EmptyNpcName,
+    #[error("NPC не найден: {0}")]
+    NpcNotFound(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -295,8 +312,25 @@ impl Journal {
             location: location.map(ToOwned::to_owned),
             knows: Vec::new(),
             met: true,
+            status: NpcStatus::Жив,
         });
         Ok(id)
+    }
+
+    /// Меняет статус NPC: смерть и исчезновение фиксируются движком.
+    pub fn set_npc_status(
+        &mut self,
+        name: &str,
+        status: NpcStatus,
+    ) -> Result<(), JournalError> {
+        let needle = normalize(name);
+        let npc = self
+            .npcs
+            .iter_mut()
+            .find(|npc| normalize(&npc.name) == needle)
+            .ok_or_else(|| JournalError::NpcNotFound(name.to_owned()))?;
+        npc.status = status;
+        Ok(())
     }
 
     /// Добавляет знание NPC без дублей, лимит 20 записей.
@@ -405,6 +439,27 @@ mod tests {
         assert_eq!(npc.role(), "трактирщик");
         assert_eq!(npc.location(), Some("Кухня"));
         assert!(npc.met());
+    }
+
+    #[test]
+    fn npc_status_is_tracked() {
+        let mut journal = Journal::default();
+        journal
+            .meet_npc("Дорн", "трактирщик", Attitude::Neutral, None)
+            .expect("NPC заведён");
+        assert_eq!(
+            journal.npc("Дорн").expect("NPC есть").status(),
+            NpcStatus::Жив
+        );
+
+        journal
+            .set_npc_status("дорн", NpcStatus::Мёртв)
+            .expect("статус обновлён");
+        assert_eq!(
+            journal.npc("Дорн").expect("NPC есть").status(),
+            NpcStatus::Мёртв
+        );
+        assert!(journal.set_npc_status("Никто", NpcStatus::Мёртв).is_err());
     }
 
     #[test]

@@ -413,6 +413,14 @@ impl AiGameApp {
             return;
         }
 
+        // Силу, которой герой не знает, движок не пропускает и вне боя.
+        if casting_unknown_power(&self.state, &action) {
+            let warning = i18n::t(self.lang, Key::UnknownPower);
+            self.log.push_note(warning);
+            self.toasts.push(warning);
+            return;
+        }
+
         self.awaiting_outcome = false;
         self.pending_checks.clear();
         self.log.push_player(action.clone());
@@ -743,6 +751,22 @@ impl eframe::App for AiGameApp {
     }
 }
 
+/// Пытается ли игрок применить силу, которой герой не знает.
+///
+/// В бою это делает `parse` + `validate`; здесь та же проверка для обычного
+/// хода, чтобы Мастер не мог описать «магию из ниоткуда».
+fn casting_unknown_power(state: &GameState, action: &str) -> bool {
+    let lower = action.to_lowercase();
+    let casts = ["примен", "произн", "сотвор", "каст", "налож", "прочти", "читаю"];
+    let magical = ["заклин", "чары", "маги", "силу", "силы"];
+    if !casts.iter().any(|needle| lower.contains(needle))
+        || !magical.iter().any(|needle| lower.contains(needle))
+    {
+        return false;
+    }
+    state.powers().find(&lower).is_none()
+}
+
 /// Поднимает последние ходы игрока и ответы Мастера в ленту и в контекст.
 fn restore_history(state: &GameState, lang: Lang) -> (NarrativeLog, Vec<String>) {
     let mut log = NarrativeLog::default();
@@ -954,6 +978,17 @@ mod tests {
         assert!(!context.facts.is_empty(), "факты попадают в контекст");
         assert_eq!(context.context, "готовый контекст");
         assert_eq!(context.lang, Lang::Ru, "контент мира не переводится");
+    }
+
+    #[test]
+    fn unknown_powers_are_blocked_outside_combat() {
+        let state = demo::demo_state();
+        assert!(casting_unknown_power(
+            &state,
+            "применить заклинание шар огня"
+        ));
+        assert!(!casting_unknown_power(&state, "применить ледяную иглу"));
+        assert!(!casting_unknown_power(&state, "выпить зелье"));
     }
 
     #[test]

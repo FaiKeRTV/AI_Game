@@ -56,6 +56,7 @@ pub enum Key {
     RetryTurn,
     WaitingMaster,
     MasterError,
+    UnknownPower,
     Suggested,
     EmptyLog,
     EarlierTurns,
@@ -111,6 +112,9 @@ pub enum Key {
     NoNpcs,
     NoDiary,
     NoChronicle,
+    NpcAlive,
+    NpcDead,
+    NpcMissing,
     ObjectiveProgress,
     // Кодекс.
     CodexBook,
@@ -140,6 +144,7 @@ pub enum Key {
     EventQuestAccepted,
     EventQuestUpdated,
     EventNpcMet,
+    EventNpcStatus,
     EventLevelUp,
     EventFactRecorded,
     EventPowerLearned,
@@ -174,7 +179,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 156] = [
+    pub const ALL: [Key; 161] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -223,6 +228,7 @@ impl Key {
         Key::RetryTurn,
         Key::WaitingMaster,
         Key::MasterError,
+        Key::UnknownPower,
         Key::Suggested,
         Key::EmptyLog,
         Key::EarlierTurns,
@@ -275,6 +281,9 @@ impl Key {
         Key::NoNpcs,
         Key::NoDiary,
         Key::NoChronicle,
+        Key::NpcAlive,
+        Key::NpcDead,
+        Key::NpcMissing,
         Key::ObjectiveProgress,
         Key::CodexBook,
         Key::CodexSearch,
@@ -302,6 +311,7 @@ impl Key {
         Key::EventQuestAccepted,
         Key::EventQuestUpdated,
         Key::EventNpcMet,
+        Key::EventNpcStatus,
         Key::EventLevelUp,
         Key::EventFactRecorded,
         Key::EventPowerLearned,

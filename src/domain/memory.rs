@@ -133,6 +133,20 @@ impl Memory {
             return Ok(existing.id);
         }
 
+        // Похожий ключ — то же событие: заменяем факт, а не плодим дубль.
+        if let Some(previous_id) = self
+            .facts
+            .iter()
+            .find(|fact| fact.is_active() && keys_are_close(&fact.key, &key))
+            .map(|fact| fact.id)
+        {
+            let new_id = self.push_fact(key, statement, importance, source, at);
+            if let Some(previous) = self.facts.iter_mut().find(|fact| fact.id == previous_id) {
+                previous.superseded_by = Some(new_id);
+            }
+            return Ok(new_id);
+        }
+
         Ok(self.push_fact(key, statement, importance, source, at))
     }
 
@@ -237,6 +251,31 @@ impl Memory {
     }
 }
 
+/// Ключи считаются одним событием, если один продолжает другой:
+/// `ignatius_dead` и `ignatius_death` — дубль, а `ключ найден` и `ключ потерян` — нет.
+fn keys_are_close(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    let left_chars: Vec<char> = left.chars().collect();
+    let right_chars: Vec<char> = right.chars().collect();
+    let common = left_chars
+        .iter()
+        .zip(&right_chars)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common < 5 {
+        return false;
+    }
+
+    // Расхождение должно быть коротким словом: «ignatius_dea» + «d» / «th»,
+    // а не «факт_1» и «факт_2» с разными цифрами.
+    let left_tail = &left_chars[common..];
+    let right_tail = &right_chars[common..];
+    let is_word = |tail: &[char]| tail.len() <= 4 && tail.iter().all(|c| c.is_alphabetic());
+    is_word(left_tail) && is_word(right_tail) && !(left_tail.is_empty() && right_tail.is_empty())
+}
+
 pub fn normalize_key(key: &str) -> String {
     key.split_whitespace()
         .map(|word| {
@@ -269,6 +308,36 @@ mod tests {
             "основан_вольный_тарн"
         );
         assert_eq!(normalize_key("Ёлка"), "елка");
+    }
+
+    #[test]
+    fn similar_keys_do_not_duplicate_facts() {
+        let mut memory = Memory::default();
+        memory
+            .record(
+                "ignatius_dead",
+                "Игнатиус мёртв",
+                4,
+                FactSource::Игрок,
+                GameTime::start(),
+            )
+            .expect("факт записан");
+        memory
+            .record(
+                "ignatius_death",
+                "Игнатиус убит у дороги",
+                4,
+                FactSource::Игрок,
+                GameTime::start(),
+            )
+            .expect("факт записан");
+
+        assert_eq!(memory.active().count(), 1, "активен только один факт");
+        assert_eq!(memory.facts().len(), 2, "история замены сохранена");
+        assert_eq!(
+            memory.active().next().expect("факт есть").key,
+            "ignatius_death"
+        );
     }
 
     #[test]

@@ -7,10 +7,10 @@
 use serde::Deserialize;
 
 use crate::domain::patch::{
-    CombatSetup, DiaryNoteSpec, FactSpec, ItemSpec, NpcSpec, ObjectiveProgress, ObjectiveSpec,
-    PowerSpec, QuestSpec, QuestUpdate, StatePatch,
+    CombatSetup, DiaryNoteSpec, FactSpec, ItemSpec, NpcSpec, NpcUpdate, ObjectiveProgress,
+    ObjectiveSpec, PowerSpec, QuestSpec, QuestUpdate, StatePatch,
 };
-use crate::domain::{ActionProposal, Attitude, DamageKind, DiaryKind, QuestStatus};
+use crate::domain::{ActionProposal, Attitude, DamageKind, DiaryKind, NpcStatus, QuestStatus};
 
 use super::master::WorldDraft;
 
@@ -48,6 +48,7 @@ pub struct RawPatch {
     pub add_items: Vec<ItemSpec>,
     pub remove_items: Vec<ItemSpec>,
     pub add_npcs: Vec<RawNpc>,
+    pub npc_update: Vec<RawNpcUpdate>,
     pub quests_add: Vec<RawQuestAdd>,
     pub quests_update: Vec<RawQuestUpdate>,
     pub memory_add: Vec<FactSpec>,
@@ -72,6 +73,14 @@ pub struct RawNpc {
     pub role: String,
     pub attitude: Option<String>,
     pub location: Option<String>,
+}
+
+/// Смена статуса NPC из ответа Мастера.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RawNpcUpdate {
+    pub name: String,
+    pub status: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -136,6 +145,15 @@ impl RawPatch {
             add_items: self.add_items,
             remove_items: self.remove_items,
             add_npcs: self.add_npcs.into_iter().map(RawNpc::into_spec).collect(),
+            npc_updates: self
+                .npc_update
+                .into_iter()
+                .filter_map(|update| {
+                    let name = update.name.trim().to_owned();
+                    let status = update.status.as_deref().and_then(npc_status_from)?;
+                    (!name.is_empty()).then_some(NpcUpdate { name, status })
+                })
+                .collect(),
             quests_add: self
                 .quests_add
                 .into_iter()
@@ -256,6 +274,15 @@ impl RawWorld {
                 .collect(),
             facts: self.facts,
         })
+    }
+}
+
+pub fn npc_status_from(value: &str) -> Option<NpcStatus> {
+    match value.trim().to_lowercase().as_str() {
+        "жив" | "живой" | "alive" | "living" => Some(NpcStatus::Жив),
+        "мёртв" | "мертв" | "убит" | "dead" | "killed" | "slain" => Some(NpcStatus::Мёртв),
+        "пропал" | "исчез" | "missing" | "gone" | "vanished" => Some(NpcStatus::Пропал),
+        _ => None,
     }
 }
 
@@ -463,6 +490,22 @@ mod tests {
         let note = reply.diary_note.expect("запись есть").into_spec();
         assert_eq!(note.kind, DiaryKind::Находка);
         assert_eq!(reply.dice_requests[0].dc, Some(13));
+    }
+
+    #[test]
+    fn npc_status_is_parsed_from_the_reply() {
+        let raw = r#"{
+            "narrative": "Маг падает на дорогу.",
+            "state_patch": {"npc_update": [{"name": "Игнатиус", "status": "dead"}]}
+        }"#;
+        let patch = parse_turn(raw)
+            .expect("разобран")
+            .state_patch
+            .expect("патч есть")
+            .into_patch();
+        assert_eq!(patch.npc_updates.len(), 1);
+        assert_eq!(patch.npc_updates[0].name, "Игнатиус");
+        assert_eq!(patch.npc_updates[0].status, NpcStatus::Мёртв);
     }
 
     #[test]
