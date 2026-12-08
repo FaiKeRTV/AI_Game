@@ -7,7 +7,8 @@ use eframe::egui;
 use crate::app::text;
 use crate::domain::GameState;
 use crate::domain::character::Ability;
-use crate::domain::equipment::Slot;
+use crate::domain::equipment::{EquipItem, Slot};
+use crate::domain::inventory::Item;
 use crate::domain::journal::QuestStatus;
 use crate::i18n::{self, Key, Lang};
 
@@ -39,7 +40,8 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                     ui.label(slot_name);
                     match inventory.equipment().get(slot, ring) {
                         Some(item) => {
-                            ui.label(format!("{} ({})", item.name(), item.rarity().label()));
+                            ui.label(format!("{} ({})", item.name(), item.rarity().label()))
+                                .on_hover_text(equip_tooltip(lang, item));
                             if ui.button(i18n::t(lang, Key::UnequipAction)).clicked() {
                                 action = Some(InventoryAction::Unequip(slot, ring));
                             }
@@ -86,9 +88,11 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                     item.name(),
                     item.slot().label()
                 );
-                if ui.button(label).clicked() {
+                let response = ui.button(label);
+                if response.clicked() {
                     action = Some(InventoryAction::Equip(item.name().to_owned()));
                 }
+                response.on_hover_text(equip_tooltip(lang, item));
             }
         });
 
@@ -107,7 +111,8 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                     item.name(),
                     item.qty(),
                     item.weight() * item.qty() as f32
-                ));
+                ))
+                .on_hover_text(plain_tooltip(lang, item));
             }
         });
 
@@ -154,4 +159,43 @@ fn equipment_line(lang: Lang, bonuses: &[i8; 6]) -> String {
         }
     }
     parts.join(", ")
+}
+
+/// Краткое описание снаряжения для всплывающей подсказки.
+fn equip_tooltip(lang: Lang, item: &EquipItem) -> String {
+    let mut lines = vec![format!("{} · {}", item.rarity().label(), item.slot().label())];
+
+    let modifiers: Vec<String> = item
+        .modifiers()
+        .iter()
+        .map(|modifier| format!("{:+} {}", modifier.amount, text::ability(lang, modifier.ability)))
+        .collect();
+    if !modifiers.is_empty() {
+        lines.push(modifiers.join(", "));
+    }
+    if !item.description().is_empty() {
+        lines.push(item.description().to_owned());
+    }
+    if !item.history().is_empty() {
+        lines.push(item.history().to_owned());
+    }
+    if !item.restricted_to().is_empty() {
+        let classes: Vec<&str> = item.restricted_to().iter().map(|class| class.label()).collect();
+        lines.push(format!(
+            "{}: {}",
+            i18n::t(lang, Key::CreationClass),
+            classes.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Краткое описание обычного предмета для всплывающей подсказки.
+fn plain_tooltip(lang: Lang, item: &Item) -> String {
+    format!(
+        "{} · {}: {:.1}",
+        i18n::t(lang, Key::ItemCommon),
+        i18n::t(lang, Key::StatusWeight),
+        item.weight() * item.qty() as f32
+    )
 }

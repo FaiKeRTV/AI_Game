@@ -114,52 +114,52 @@ impl Class {
     pub fn starting_equipment(self) -> Vec<EquipItem> {
         match self {
             Self::Warrior => vec![
-                common("Длинный меч", Slot::MainHand, Ability::Strength),
-                common("Деревянный щит", Slot::OffHand, Ability::Constitution),
-                common("Кожаный доспех", Slot::Body, Ability::Constitution),
+                common("Длинный меч", Slot::MainHand, Ability::Strength, "Клинок воина: тяжёлый, надёжный, бьёт с силой."),
+                common("Деревянный щит", Slot::OffHand, Ability::Constitution, "Щит из дуба: гасит удары и придаёт стойкости."),
+                common("Кожаный доспех", Slot::Body, Ability::Constitution, "Простой доспех из выделанной кожи."),
             ],
             Self::Rogue => vec![
-                common("Кинжал", Slot::MainHand, Ability::Dexterity),
-                common("Кинжал", Slot::OffHand, Ability::Dexterity),
-                common("Кожаная куртка", Slot::Body, Ability::Dexterity),
+                common("Кинжал", Slot::MainHand, Ability::Dexterity, "Короткий клинок для быстрых ударов вблизи."),
+                common("Кинжал", Slot::OffHand, Ability::Dexterity, "Второй кинжал: ещё один быстрый удар."),
+                common("Кожаная куртка", Slot::Body, Ability::Dexterity, "Лёгкая куртка, не стесняет движений."),
             ],
             Self::Mage => vec![
-                common("Посох", Slot::MainHand, Ability::Intelligence),
-                common("Мантия", Slot::Body, Ability::Intelligence),
-                focused("Магический фокус", Slot::OffHand, Ability::Wisdom),
+                common("Посох", Slot::MainHand, Ability::Intelligence, "Деревянный посох, направляет магию."),
+                common("Мантия", Slot::Body, Ability::Intelligence, "Простая мантия мага, помогает сосредоточиться."),
+                focused("Магический фокус", Slot::OffHand, Ability::Wisdom, "Кристалл-фокус: усиливает волю к магии."),
             ],
             Self::Priest => vec![
-                common("Булава", Slot::MainHand, Ability::Wisdom),
-                common("Деревянный щит", Slot::OffHand, Ability::Constitution),
-                common("Роба", Slot::Body, Ability::Wisdom),
-                common("Святой символ", Slot::Accessory, Ability::Wisdom),
+                common("Булава", Slot::MainHand, Ability::Wisdom, "Простое оружие служителя богов."),
+                common("Деревянный щит", Slot::OffHand, Ability::Constitution, "Щит из дуба: гасит удары и придаёт стойкости."),
+                common("Роба", Slot::Body, Ability::Wisdom, "Скромная роба жреца."),
+                common("Святой символ", Slot::Accessory, Ability::Wisdom, "Освящённый символ, укрепляет молитву."),
             ],
         }
     }
 }
 
-fn common(name: &str, slot: Slot, ability: Ability) -> EquipItem {
+fn common(name: &str, slot: Slot, ability: Ability, description: &str) -> EquipItem {
     EquipItem::new(
         name,
         slot,
         Rarity::Common,
         false,
         vec![StatModifier::new(ability, 1)],
-        "",
+        description,
         "",
         Vec::new(),
     )
     .expect("обычная вещь с +1 всегда валидна")
 }
 
-fn focused(name: &str, slot: Slot, ability: Ability) -> EquipItem {
+fn focused(name: &str, slot: Slot, ability: Ability, description: &str) -> EquipItem {
     EquipItem::new(
         name,
         slot,
         Rarity::Common,
         false,
         vec![StatModifier::new(ability, 1)],
-        "",
+        description,
         "",
         vec![Class::Mage, Class::Priest],
     )

@@ -191,6 +191,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::BagTitle => "Сумка",
         Key::BagEmpty => "Сумка пуста.",
         Key::BagItems => "Предметы",
+        Key::ItemCommon => "Обычный предмет",
         Key::EquipAction => "Надеть",
         Key::UnequipAction => "Снять",
         Key::UnspentPoints => "Нераспределённые очки характеристик",
