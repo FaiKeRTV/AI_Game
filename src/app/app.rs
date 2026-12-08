@@ -83,6 +83,18 @@ impl AiGameApp {
 
         let config_path = paths.config_dir().join("ai.json");
         let mut config = AiConfig::load(&config_path);
+        // Переносимый конфиг: если пользовательский пуст, берём `ai.json`
+        // рядом с исполняемым файлом. Так друг получает рабочие настройки
+        // вместе с бинарником, без ручной настройки.
+        if !config.is_ready()
+            && let Some(portable) = AiConfig::portable_path()
+            && portable != config_path
+        {
+            let candidate = AiConfig::load(&portable);
+            if candidate.is_ready() {
+                config = candidate;
+            }
+        }
         // Ключ можно не сохранять в файл: на тестах он приходит из окружения.
         if config.api_key.trim().is_empty()
             && let Some(key) = AiConfig::api_key_from_env()

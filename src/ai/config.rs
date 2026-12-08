@@ -1,7 +1,7 @@
 //! Конфиг OpenAI-совместимого клиента: Google Gemini по умолчанию,
 //! OpenRouter, Ollama и LM Studio работают тем же кодом.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// OpenAI-совместимый шлюз Google Gemini.
 pub const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -49,10 +49,21 @@ impl AiConfig {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty())
     }
-    /// Локальные серверы (Ollama, LM Studio) не требуют ключа.
+    /// Локальные серверы (Ollama, LM Studio) не требуют ключа: сюда попадают
+    /// петля (`localhost`, `127.0.0.0/8`, `::1`) и приватные сети
+    /// (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `*.local`).
     pub fn is_local(&self) -> bool {
-        let base = self.base_url.to_ascii_lowercase();
-        base.contains("localhost") || base.contains("127.0.0.1") || base.contains("0.0.0.0")
+        match host_of(&self.base_url) {
+            Some(host) => is_loopback_or_private(host),
+            None => false,
+        }
+    }
+
+    /// Путь к переносимому конфигу рядом с исполняемым файлом.
+    /// Позволяет отдать другу EXE вместе с уже настроенным `ai.json`.
+    pub fn portable_path() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        Some(exe.parent()?.join("ai.json"))
     }
 
     pub fn is_ready(&self) -> bool {
@@ -85,6 +96,48 @@ impl AiConfig {
         }
         std::fs::write(path, self.to_json())
     }
+}
+
+/// Хост из `base_url` без схемы, userinfo, порта и пути.
+fn host_of(base: &str) -> Option<&str> {
+    let after_scheme = base.split_once("://").map(|(_, rest)| rest).unwrap_or(base);
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority);
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        // Литерал IPv6 в квадратных скобках.
+        return rest.split(']').next().filter(|host| !host.is_empty());
+    }
+    authority.split(':').next().filter(|host| !host.is_empty())
+}
+
+/// Петля или приватный адрес — сервер по такому адресу ключа не требует.
+fn is_loopback_or_private(host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    if host == "localhost" || host.ends_with(".local") || host == "::1" {
+        return true;
+    }
+    let octets: Vec<&str> = host.split('.').collect();
+    if octets.len() == 4 {
+        let parsed: Vec<u8> = octets.iter().filter_map(|octet| octet.parse().ok()).collect();
+        if parsed.len() == 4 {
+            let (a, b) = (parsed[0], parsed[1]);
+            return a == 0
+                || a == 127
+                || a == 10
+                || (a == 172 && (16..=31).contains(&b))
+                || (a == 192 && b == 168);
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -204,5 +257,47 @@ mod tests {
         config.save(&path).expect("конфиг сохранён");
         assert_eq!(AiConfig::load(&path), config);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn private_lan_addresses_are_local() {
+        for url in [
+            "http://192.168.1.5:11434/v1",
+            "http://10.0.0.7:1234/v1",
+            "http://172.16.5.9:8000/v1",
+            "http://172.31.0.1/v1",
+            "http://[::1]:11434/v1",
+            "http://ollama.local:11434/v1",
+        ] {
+            let config = AiConfig {
+                base_url: url.to_owned(),
+                ..AiConfig::default()
+            };
+            assert!(config.is_local(), "{url} должен считаться локальным");
+            assert!(config.is_ready(), "{url} не должен требовать ключ");
+        }
+    }
+
+    #[test]
+    fn public_and_adjacent_addresses_stay_remote() {
+        for url in [
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "http://172.32.0.1:8000/v1",
+            "http://11.0.0.1/v1",
+            "http://8.8.8.8/v1",
+        ] {
+            let config = AiConfig {
+                base_url: url.to_owned(),
+                ..AiConfig::default()
+            };
+            assert!(!config.is_local(), "{url} не должен считаться локальным");
+            assert!(!config.is_ready(), "{url} без ключа не готов");
+        }
+    }
+
+    #[test]
+    fn portable_path_points_next_to_the_executable() {
+        let path = AiConfig::portable_path().expect("у тестового бинаря есть путь");
+        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("ai.json"));
     }
 }
