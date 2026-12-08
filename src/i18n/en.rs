@@ -192,6 +192,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::BagEmpty => "The bag is empty.",
         Key::BagItems => "Items",
         Key::ItemCommon => "Item",
+        Key::RarityCommon => "Common",
         Key::EquipAction => "Equip",
         Key::UnequipAction => "Unequip",
         Key::UnspentPoints => "Unspent ability points",

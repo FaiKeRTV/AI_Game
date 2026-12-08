@@ -66,7 +66,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
         ui.label(format!(
             "{}: {}",
             i18n::t(lang, Key::StatusGold),
-            state.inventory().gold()
+            state.inventory().format_money()
         ));
         ui.separator();
         ui.label(format!(

@@ -64,6 +64,13 @@ pub enum InventoryError {
     Equipment(String),
 }
 
+// Константы валютной системы D&D: 10 медных = 1 серебро, 10 серебра = 1 золото, 10 золота = 1 платина.
+const COPPER_PER_SILVER: i64 = 10;
+const SILVER_PER_GOLD: i64 = 10;
+const GOLD_PER_PLATINUM: i64 = 10;
+const COPPER_PER_GOLD: i64 = COPPER_PER_SILVER * SILVER_PER_GOLD; // 100
+const COPPER_PER_PLATINUM: i64 = COPPER_PER_GOLD * GOLD_PER_PLATINUM; // 1000
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Inventory {
     items: Vec<Item>,
@@ -71,7 +78,12 @@ pub struct Inventory {
     bag_equipment: Vec<EquipItem>,
     #[serde(default)]
     equipment: Equipment,
-    gold: i64,
+    /// Деньги хранятся в медных (наименьшая единица) для точной арифметики.
+    /// При сериализации используется поле `copper`; старое поле `gold` читается для миграции старых сейвов.
+    #[serde(default)]
+    copper: i64,
+    #[serde(rename = "gold", default, skip_serializing)]
+    gold_legacy: i64,
     capacity: f32,
     /// Лимит ячеек снаряжения в сумке.
     #[serde(default = "default_bag_slots")]
@@ -88,10 +100,87 @@ impl Inventory {
             items: Vec::new(),
             bag_equipment: Vec::new(),
             equipment: Equipment::new(),
-            gold: 0,
+            copper: 0,
+            gold_legacy: 0,
             capacity: capacity.max(0.0),
             bag_slots: default_bag_slots(),
         }
+    }
+
+    /// Возвращает деньги в медных (внутреннее представление).
+    pub fn copper(&self) -> i64 {
+        self.copper
+    }
+
+    /// Возвращает деньги в золоте (для обратной совместимости и отображения).
+    pub fn gold(&self) -> i64 {
+        self.copper / COPPER_PER_GOLD
+    }
+
+    /// Форматирует деньги в читаемом виде: «1 з 5 с 3 м», «12 с», «47 м» и т.д.
+    pub fn format_money(&self) -> String {
+        let mut total = self.copper;
+        let mut parts = Vec::new();
+
+        if total >= COPPER_PER_PLATINUM {
+            let platinum = total / COPPER_PER_PLATINUM;
+            parts.push(format!("{} п", platinum));
+            total %= COPPER_PER_PLATINUM;
+        }
+        if total >= COPPER_PER_GOLD {
+            let gold = total / COPPER_PER_GOLD;
+            parts.push(format!("{} з", gold));
+            total %= COPPER_PER_GOLD;
+        }
+        if total >= COPPER_PER_SILVER {
+            let silver = total / COPPER_PER_SILVER;
+            parts.push(format!("{} с", silver));
+            total %= COPPER_PER_SILVER;
+        }
+        if total > 0 || parts.is_empty() {
+            parts.push(format!("{} м", total));
+        }
+        parts.join(" ")
+    }
+
+    /// Проверяет, хватает ли денег (сумма в медных).
+    pub fn can_afford_copper(&self, amount: i64) -> bool {
+        amount >= 0 && self.copper >= amount
+    }
+
+    /// Добавляет деньги (сумма в медных).
+    pub fn earn_copper(&mut self, amount: i64) {
+        if amount > 0 {
+            self.copper = self.copper.saturating_add(amount);
+        }
+    }
+
+    /// Списывает деньги (сумма в медных).
+    pub fn pay_copper(&mut self, amount: i64) -> Result<(), InventoryError> {
+        if amount <= 0 {
+            return Ok(());
+        }
+        if self.copper < amount {
+            return Err(InventoryError::NotEnoughGold {
+                needed: amount,
+                available: self.copper,
+            });
+        }
+        self.copper -= amount;
+        Ok(())
+    }
+
+    // Обратная совместимость: старые методы, работающие с золотом
+    pub fn can_afford(&self, amount: i64) -> bool {
+        self.can_afford_copper(amount * COPPER_PER_GOLD)
+    }
+
+    pub fn earn(&mut self, amount: i64) {
+        self.earn_copper(amount * COPPER_PER_GOLD);
+    }
+
+    pub fn pay(&mut self, amount: i64) -> Result<(), InventoryError> {
+        self.pay_copper(amount * COPPER_PER_GOLD)
     }
 
     /// Инвентарь с явным лимитом ячеек снаряжения.
@@ -99,10 +188,6 @@ impl Inventory {
         let mut inventory = Self::new(capacity);
         inventory.bag_slots = bag_slots;
         inventory
-    }
-
-    pub fn gold(&self) -> i64 {
-        self.gold
     }
 
     pub fn capacity(&self) -> f32 {
@@ -145,30 +230,6 @@ impl Inventory {
 
     pub fn carried_weight(&self) -> f32 {
         self.items.iter().map(Item::total_weight).sum()
-    }
-
-    pub fn can_afford(&self, amount: i64) -> bool {
-        amount >= 0 && self.gold >= amount
-    }
-
-    pub fn earn(&mut self, amount: i64) {
-        if amount > 0 {
-            self.gold = self.gold.saturating_add(amount);
-        }
-    }
-
-    pub fn pay(&mut self, amount: i64) -> Result<(), InventoryError> {
-        if amount <= 0 {
-            return Ok(());
-        }
-        if self.gold < amount {
-            return Err(InventoryError::NotEnoughGold {
-                needed: amount,
-                available: self.gold,
-            });
-        }
-        self.gold -= amount;
-        Ok(())
     }
 
     pub fn add(
@@ -389,14 +450,15 @@ mod tests {
     #[test]
     fn gold_never_goes_negative() {
         let mut inventory = Inventory::new(10.0);
-        inventory.earn(5);
+        inventory.earn(5); // 5 золота = 500 медных
         assert!(inventory.can_afford(5));
         assert!(!inventory.can_afford(6));
+        // pay(6) пытается списать 6 золота = 600 медных, а есть 500
         assert_eq!(
             inventory.pay(6),
             Err(InventoryError::NotEnoughGold {
-                needed: 6,
-                available: 5
+                needed: 600,
+                available: 500
             })
         );
         assert_eq!(inventory.gold(), 5);

@@ -80,13 +80,34 @@ pub fn from_save_str(text: &str) -> Result<GameState, SaveError> {
     serde_json::from_value(migrated).map_err(|error| SaveError::Json(error.to_string()))
 }
 
-fn migrate(value: serde_json::Value, from: u32) -> Result<serde_json::Value, SaveError> {
-    match from {
-        SCHEMA_VERSION => Ok(value),
-        // Здесь появятся шаги миграции старых версий.
-        other => Err(SaveError::Json(format!(
-            "нет миграции с версии {other} до {SCHEMA_VERSION}"
-        ))),
+fn migrate(mut value: serde_json::Value, from: u32) -> Result<serde_json::Value, SaveError> {
+    // Миграция v1 -> v2: конвертация золота в медь (1 з = 100 м)
+    if from < 2 {
+        if let Some(inventory) = value.get_mut("inventory") {
+            if let Some(gold) = inventory.get("gold") {
+                if let Some(gold_value) = gold.as_i64() {
+                    // Старые сейвы хранили золото в поле "gold". Конвертируем в медь.
+                    let copper = gold_value * 100;
+                    inventory["copper"] = serde_json::json!(copper);
+                    // Удаляем старое поле, чтобы не дублировать
+                    inventory.as_object_mut().map(|obj| obj.remove("gold"));
+                }
+            }
+        }
+        // После миграции обновляем версию схемы в JSON
+        if let Some(schema) = value.get_mut("schema_version") {
+            *schema = serde_json::json!(SCHEMA_VERSION);
+        }
+        return Ok(value);
+    }
+    // Если версия уже актуальная, ничего не делаем
+    if from == SCHEMA_VERSION {
+        Ok(value)
+    } else {
+        // Для будущих версий добавим другие миграции
+        Err(SaveError::Json(format!(
+            "нет миграции с версии {from} до {SCHEMA_VERSION}"
+        )))
     }
 }
 
@@ -152,5 +173,31 @@ mod tests {
             from_save_str(r#"{"location": "Тарн"}"#),
             Err(SaveError::Json(_))
         ));
+    }
+
+    #[test]
+    fn migration_v1_gold_to_v2_copper() {
+        // Используем миграцию напрямую через from_save_str с полным валидным сейвом v1
+        let mut state = state(); // v2 state
+        state.inventory_mut().earn(12); // 12 золота = 1200 медных
+        
+        // Сериализуем в JSON
+        let mut json = serde_json::to_value(&state).expect("сериализация");
+        
+        // Модифицируем: меняем версию на 1, заменяем copper на gold
+        json["schema_version"] = serde_json::json!(1);
+        if let Some(inventory) = json.get_mut("inventory") {
+            inventory["gold"] = serde_json::json!(12);
+            inventory.as_object_mut().map(|obj| obj.remove("copper"));
+        }
+        
+        let old_save = serde_json::to_string(&json).expect("JSON to string");
+        
+        let restored = from_save_str(&old_save).expect("миграция прошла");
+        // 12 золота должно стать 1200 медных (1200 = 1 п 2 з)
+        assert_eq!(restored.inventory().copper(), 1200);
+        assert_eq!(restored.inventory().gold(), 12);
+        // format_money показывает в largest denominations: 1200 м = 1 п 2 з
+        assert_eq!(restored.inventory().format_money(), "1 п 2 з");
     }
 }

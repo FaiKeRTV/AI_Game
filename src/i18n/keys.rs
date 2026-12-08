@@ -202,6 +202,7 @@ pub enum Key {
     BagEmpty,
     BagItems,
     ItemCommon,
+    RarityCommon,
     EquipAction,
     UnequipAction,
     UnspentPoints,
@@ -210,7 +211,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 191] = [
+    pub const ALL: [Key; 192] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -397,6 +398,7 @@ impl Key {
         Key::BagEmpty,
         Key::BagItems,
         Key::ItemCommon,
+        Key::RarityCommon,
         Key::EquipAction,
         Key::UnequipAction,
         Key::UnspentPoints,

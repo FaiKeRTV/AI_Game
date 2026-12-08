@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                     ui.label(slot_name);
                     match inventory.equipment().get(slot, ring) {
                         Some(item) => {
-                            ui.label(format!("{} ({})", item.name(), item.rarity().label()))
+                            ui.label(item.name())
                                 .on_hover_text(equip_tooltip(lang, item));
                             if ui.button(i18n::t(lang, Key::UnequipAction)).clicked() {
                                 action = Some(InventoryAction::Unequip(slot, ring));
@@ -127,7 +127,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
     ui.label(format!(
         "{}: {}",
         i18n::t(lang, Key::StatusGold),
-        inventory.gold()
+        inventory.format_money()
     ));
 
     ui.separator();
@@ -195,19 +195,12 @@ fn equip_tooltip(lang: Lang, item: &EquipItem) -> String {
 /// Краткое описание обычного предмета для всплывающей подсказки.
 fn plain_tooltip(lang: Lang, item: &Item) -> String {
     let weight = item.weight() * item.qty() as f32;
-    if item.description().is_empty() {
-        format!(
-            "{} · {}: {:.1}",
-            i18n::t(lang, Key::ItemCommon),
-            i18n::t(lang, Key::StatusWeight),
-            weight
-        )
-    } else {
-        format!(
-            "{}\n{}: {:.1}",
-            item.description(),
-            i18n::t(lang, Key::StatusWeight),
-            weight
-        )
+    let mut lines = vec![i18n::t(lang, Key::RarityCommon).to_owned()]; // Редкость: обычная
+
+    if !item.description().is_empty() {
+        lines.push(item.description().to_owned());
     }
+
+    lines.push(format!("{}: {:.1}", i18n::t(lang, Key::StatusWeight), weight));
+    lines.join("\n")
 }
