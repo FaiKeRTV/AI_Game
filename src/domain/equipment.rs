@@ -117,6 +117,41 @@ impl Slot {
     }
 }
 
+/// Угадывает слот по названию предмета: нужно, чтобы лут от Мастера
+/// (например, «Прочные сапоги») становился надеваемым снаряжением.
+pub fn slot_from_name(name: &str) -> Option<Slot> {
+    let lower = name.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+
+    if has(&["сапог", "ботин", "туфл", "валенк", "обувь"]) {
+        Some(Slot::Legs)
+    } else if has(&["шлем", "капюшон", "венец", "шляпа", "шапк", "маск"]) {
+        Some(Slot::Head)
+    } else if has(&["перчат", "рукавиц", "наруч"]) {
+        Some(Slot::Gloves)
+    } else if has(&["пояс", "ремень", "подсумок", "кушак"]) {
+        Some(Slot::Belt)
+    } else if has(&["кольцо", "перстен"]) {
+        Some(Slot::Ring)
+    } else if has(&["амулет", "медальон", "талисман", "символ", "подвеск", "ожерел"]) {
+        Some(Slot::Accessory)
+    } else if has(&["щит", "фокус", "гримуар", "тотем"]) {
+        Some(Slot::OffHand)
+    } else if has(&[
+        "меч", "топор", "посох", "кинжал", "лук", "рапир", "булава", "молот", "копь", "клинок",
+        "секир", "палиц", "дубин", "серп", "ятарган",
+    ]) {
+        Some(Slot::MainHand)
+    } else if has(&[
+        "доспех", "брон", "мантия", "роба", "куртка", "плащ", "рубах", "кольчуг", "латы",
+        "кирас", "туник",
+    ]) {
+        Some(Slot::Body)
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StatModifier {
     pub ability: Ability,
@@ -544,5 +579,14 @@ mod tests {
             focus.check_class(Class::Warrior),
             Err(EquipmentError::ClassRestricted { .. })
         ));
+    }
+
+    #[test]
+    fn slot_is_guessed_from_name() {
+        assert_eq!(slot_from_name("Прочные сапоги"), Some(Slot::Legs));
+        assert_eq!(slot_from_name("Ржавый меч"), Some(Slot::MainHand));
+        assert_eq!(slot_from_name("Деревянный щит"), Some(Slot::OffHand));
+        assert_eq!(slot_from_name("Кольцо ловкача"), Some(Slot::Ring));
+        assert_eq!(slot_from_name("Кусок хлеба"), None);
     }
 }

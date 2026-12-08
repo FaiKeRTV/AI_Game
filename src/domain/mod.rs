@@ -29,7 +29,9 @@ pub use combat::{
     Encounter, Grade, IntentReject, Outcome, Phase, Range, SceneFacts, Side, Tag, Zone,
 };
 pub use diary::{Diary, DiaryEntry, DiaryKind};
-pub use equipment::{EquipItem, Equipment, EquipmentError, Rarity, Slot, StatModifier};
+pub use equipment::{
+    EquipItem, Equipment, EquipmentError, Rarity, Slot, StatModifier, slot_from_name,
+};
 pub use events::SystemEvent;
 pub use history::{History, TurnRecord, TurnRole};
 pub use inventory::{Inventory, InventoryError, Item};

@@ -456,6 +456,14 @@ impl AiGameApp {
             return;
         }
 
+        // «надеть/одеть X» — движок сам надевает вещь из сумки.
+        if let Some(name) = equip_intent(&self.state, &action) {
+            self.apply_patch(StatePatch {
+                equip_items: vec![name],
+                ..StatePatch::default()
+            });
+        }
+
         // Силу, которой герой не знает, движок не пропускает и вне боя.
         if casting_unknown_power(&self.state, &action) {
             let warning = i18n::t(self.lang, Key::UnknownPower);
@@ -831,6 +839,21 @@ impl eframe::App for AiGameApp {
     }
 }
 
+/// Ищет в тексте хода команду «надеть/одеть» и вещь из сумки.
+fn equip_intent(state: &GameState, action: &str) -> Option<String> {
+    let lower = action.to_lowercase();
+    let verbs = ["надеть", "одеть", "экипиров", "натянуть", "обуть"];
+    if !verbs.iter().any(|verb| lower.contains(verb)) {
+        return None;
+    }
+    state
+        .inventory()
+        .bag_equipment()
+        .iter()
+        .find(|item| lower.contains(&item.name().to_lowercase()))
+        .map(|item| item.name().to_owned())
+}
+
 /// Пытается ли игрок применить силу, которой герой не знает.
 ///
 /// В бою это делает `parse` + `validate`; здесь та же проверка для обычного
@@ -958,6 +981,12 @@ fn hero_resources(state: &GameState) -> Vec<String> {
         .iter()
         .map(|item| format!("{} ×{}", item.name(), item.qty()))
         .collect();
+    for item in state.inventory().equipment().iter() {
+        lines.push(format!("надето: {}", item.name()));
+    }
+    for item in state.inventory().bag_equipment() {
+        lines.push(format!("в сумке: {}", item.name()));
+    }
     for power in state.powers().all() {
         lines.push(format!("сила: {}", power.name()));
     }
@@ -1085,6 +1114,27 @@ mod tests {
         ));
         assert!(!casting_unknown_power(&state, "применить ледяную иглу"));
         assert!(!casting_unknown_power(&state, "выпить зелье"));
+    }
+
+    #[test]
+    fn equip_intent_finds_bag_item() {
+        let mut state = demo::demo_state();
+        state
+            .apply(StatePatch {
+                add_items: vec![crate::domain::patch::ItemSpec {
+                    name: "Прочные сапоги".to_owned(),
+                    qty: 1,
+                    weight: 2.0,
+                }],
+                ..StatePatch::default()
+            })
+            .expect("патч валиден");
+
+        assert_eq!(
+            equip_intent(&state, "одеть прочные сапоги"),
+            Some("Прочные сапоги".to_owned())
+        );
+        assert_eq!(equip_intent(&state, "осмотреться на рынке"), None);
     }
 
     #[test]

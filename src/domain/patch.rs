@@ -13,7 +13,7 @@ use super::combat::{
     Range, ResourcePower, SceneFacts, Side, Tag,
 };
 use super::diary::DiaryKind;
-use super::equipment::{EquipItem, EquipmentError, Rarity, Slot, StatModifier};
+use super::equipment::{EquipItem, EquipmentError, Rarity, Slot, StatModifier, slot_from_name};
 use super::events::SystemEvent;
 use super::journal::{Attitude, NpcStatus, QuestStatus};
 use super::memory::FactSource;
@@ -361,6 +361,36 @@ impl StatePatch {
             if duplicate {
                 continue;
             }
+
+            // Лут, похожий на снаряжение (сапоги, меч, щит…), делаем надеваемым.
+            if let Some(slot) = slot_from_name(&item.name) {
+                match EquipItem::plain(item.name.clone(), slot) {
+                    Ok(equipment) => {
+                        let mut added = 0u32;
+                        for _ in 0..item.qty.max(1) {
+                            if state.inventory_mut().add_equipment(equipment.clone()).is_ok() {
+                                added += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if added > 0 {
+                            events.push(SystemEvent::ItemAdded {
+                                name: item.name,
+                                qty: added,
+                            });
+                        } else {
+                            rejects.push(PatchReject::Item(format!(
+                                "сумка заполнена: {}",
+                                item.name
+                            )));
+                        }
+                    }
+                    Err(error) => rejects.push(PatchReject::Item(error.to_string())),
+                }
+                continue;
+            }
+
             match state
                 .inventory_mut()
                 .add(item.name.clone(), item.qty, item.weight)
@@ -856,6 +886,28 @@ mod tests {
             Character::with_base("Кейл", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
                 .expect("валидный герой");
         GameState::new(hero, Inventory::new(20.0)).with_seed(3)
+    }
+
+    #[test]
+    fn equipment_like_loot_becomes_equippable() {
+        let mut state = state();
+        StatePatch {
+            add_items: vec![ItemSpec {
+                name: "Прочные сапоги".to_owned(),
+                qty: 1,
+                weight: 2.0,
+            }],
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("патч валиден");
+
+        assert!(
+            state.inventory().items().is_empty(),
+            "сапоги не остаются обычным предметом"
+        );
+        assert_eq!(state.inventory().bag_equipment().len(), 1);
+        assert_eq!(state.inventory().bag_equipment()[0].slot(), Slot::Legs);
     }
 
     #[test]
