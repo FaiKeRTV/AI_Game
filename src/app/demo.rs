@@ -5,7 +5,7 @@
 use crate::domain::diary::DiaryKind;
 use crate::domain::journal::Attitude;
 use crate::domain::patch::{CombatSetup, EnemySpec, PowerSpec, StatePatch};
-use crate::domain::{Character, CodexKind, DamageKind, FactSource, GameState, Inventory};
+use crate::domain::{Character, Class, CodexKind, DamageKind, FactSource, GameState, Inventory};
 
 /// Вступительный нарратив: в нём есть имена из кодекса, чтобы маркеры было видно.
 pub const INTRO: &str = "Трактирщик Дорн встречает вас у Таверны Ключ. Он говорит, \
@@ -20,10 +20,19 @@ pub fn suggestions() -> Vec<String> {
 }
 
 pub fn demo_state() -> GameState {
-    let hero = Character::new("Кейл из Тарна", [14, 12, 13, 10, 15, 8], 45, 15)
-        .expect("демо-герой всегда валиден");
+    let class = Class::Warrior;
+    let hero = Character::new(
+        "Кейл из Тарна",
+        class,
+        class.max_hp_level1(),
+        class.base_ac(),
+    )
+    .expect("демо-герой всегда валиден");
     let mut inventory = Inventory::new(60.0);
     inventory.earn(12);
+    inventory
+        .equip_starting(class)
+        .expect("демо-снаряжение надевается");
     inventory
         .add("Ключ", 1, 0.2)
         .expect("демо-инвентарь валиден");

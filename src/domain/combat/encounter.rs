@@ -453,12 +453,13 @@ mod tests {
     use crate::rules::{Dice, FixedRng};
 
     fn hero() -> Combatant {
+        // Значения характеристик равны их модификаторам (база 0 = без бонуса).
         Combatant::new(
             Uuid::from_u128(1),
             "Кейл",
             Side::Игрок,
             20,
-            [16, 12, 13, 10, 15, 8],
+            [3, 1, 1, 0, 2, 0],
             3,
             Dice::parse("1d8+2").expect("кости"),
             Range::Вплотную,
@@ -471,7 +472,7 @@ mod tests {
             "Гоблин",
             Side::Враг,
             20,
-            [10, 14, 10, 8, 8, 8],
+            [0, 2, 0, 0, 0, 0],
             1,
             Dice::parse("1d6").expect("кости"),
             Range::Вплотную,

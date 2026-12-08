@@ -18,7 +18,7 @@ use super::powers::Powers;
 use super::time::GameTime;
 use crate::rules::SeededRng;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 pub const DEFAULT_LOCATION: &str = "Дорога";
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -44,7 +44,7 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(character: Character, inventory: Inventory) -> Self {
-        Self {
+        let mut state = Self {
             schema_version: SCHEMA_VERSION,
             character,
             inventory,
@@ -59,7 +59,15 @@ impl GameState {
             time: GameTime::start(),
             location: DEFAULT_LOCATION.to_owned(),
             rng: SeededRng::new(0),
-        }
+        };
+        state.recompute_equipment();
+        state
+    }
+
+    /// Пересчитывает бонусы характеристик от надетого снаряжения.
+    pub fn recompute_equipment(&mut self) {
+        let bonus = self.inventory.equipment_bonuses();
+        self.character.set_equipment_bonus(bonus);
     }
 
     /// Фиксирует сид мира: повторный прогон даёт тот же результат.
@@ -185,7 +193,9 @@ impl GameState {
 
     /// Единственный путь мутации состояния извне движка.
     pub fn apply(&mut self, patch: StatePatch) -> Result<Vec<SystemEvent>, Vec<PatchReject>> {
-        patch.apply(self).map(|applied| applied.events)
+        let events = patch.apply(self).map(|applied| applied.events)?;
+        self.recompute_equipment();
+        Ok(events)
     }
 
     /// Один тик мира: пока двигает только время, симуляции подключаются в фазе 5.
@@ -197,11 +207,13 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::class::Class;
     use crate::domain::patch::{FactSpec, QuestSpec};
     use crate::rules::Rng;
 
     fn state() -> GameState {
-        let hero = Character::new("Кейл", [14, 12, 13, 10, 15, 8], 45, 15).expect("валидный герой");
+        let hero = Character::with_base("Кейл", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
+            .expect("валидный герой");
         GameState::new(hero, Inventory::new(30.0))
     }
 

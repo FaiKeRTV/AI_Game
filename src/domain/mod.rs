@@ -5,9 +5,11 @@
 
 pub mod character;
 pub mod chronicle;
+pub mod class;
 pub mod codex;
 pub mod combat;
 pub mod diary;
+pub mod equipment;
 pub mod events;
 pub mod history;
 pub mod inventory;
@@ -20,12 +22,14 @@ pub mod time;
 
 pub use character::{Ability, Character, CharacterError};
 pub use chronicle::{Chapter, Chronicle};
+pub use class::{CharacterBuild, Class};
 pub use codex::{Codex, CodexEntry, CodexError, CodexKind};
 pub use combat::{
     ActionKind, ActionProposal, AvailableResources, CombatError, Combatant, Condition, DamageKind,
     Encounter, Grade, IntentReject, Outcome, Phase, Range, SceneFacts, Side, Tag, Zone,
 };
 pub use diary::{Diary, DiaryEntry, DiaryKind};
+pub use equipment::{EquipItem, Equipment, EquipmentError, Rarity, Slot, StatModifier};
 pub use events::SystemEvent;
 pub use history::{History, TurnRecord, TurnRole};
 pub use inventory::{Inventory, InventoryError, Item};

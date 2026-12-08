@@ -1,4 +1,6 @@
-//! Левая панель: характеристики, модификаторы, опыт и состояния.
+//! Левая панель: характеристики (база + снаряжение), очки, опыт и силы.
+//!
+//! Возвращает выбранную характеристику, если игрок потратил очко.
 
 use eframe::egui;
 
@@ -7,31 +9,61 @@ use crate::domain::GameState;
 use crate::domain::character::Ability;
 use crate::i18n::{self, Key, Lang};
 
-pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
+pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Ability> {
     ui.heading(i18n::t(lang, Key::PanelCharacter));
     let hero = state.character();
 
+    ui.label(format!(
+        "{}: {} · {}: {} · {}: {}",
+        i18n::t(lang, Key::CreationClass),
+        hero.class().label(),
+        i18n::t(lang, Key::StatusLevel),
+        hero.level(),
+        i18n::t(lang, Key::StatusAc),
+        hero.ac()
+    ));
+
+    let has_points = hero.has_unspent_points();
+    if has_points {
+        ui.colored_label(
+            egui::Color32::from_rgb(230, 200, 90),
+            format!(
+                "{}: {}",
+                i18n::t(lang, Key::UnspentPoints),
+                hero.unspent_points()
+            ),
+        );
+    }
+
+    let mut allocate = None;
     egui::Grid::new("ability_grid")
-        .num_columns(2)
-        .spacing([12.0, 2.0])
+        .num_columns(3)
+        .spacing([10.0, 2.0])
         .show(ui, |ui| {
-            for ability in [
-                Ability::Strength,
-                Ability::Dexterity,
-                Ability::Constitution,
-                Ability::Intelligence,
-                Ability::Wisdom,
-                Ability::Charisma,
-            ] {
+            for ability in Ability::ALL {
                 ui.label(text::ability(lang, ability));
                 ui.label(format!(
-                    "{} ({:+})",
+                    "{} {:+} = {} ({:+})",
+                    hero.base_score(ability),
+                    hero.equipment_bonus(ability),
                     hero.score(ability),
                     hero.modifier(ability)
                 ));
+                if has_points {
+                    if ui.button(i18n::t(lang, Key::AllocatePoint)).clicked() {
+                        allocate = Some(ability);
+                    }
+                } else {
+                    ui.label("");
+                }
                 ui.end_row();
             }
         });
+
+    let bonus_line = equipment_line(lang, &hero.equipment_bonus_array());
+    if !bonus_line.is_empty() {
+        ui.label(format!("{}: {}", i18n::t(lang, Key::EquipmentTotal), bonus_line));
+    }
 
     ui.separator();
     ui.label(format!("{}: {}", i18n::t(lang, Key::StatusXp), hero.xp()));
@@ -46,4 +78,18 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
         i18n::t(lang, Key::Conditions),
         i18n::t(lang, Key::StatusNone)
     ));
+
+    allocate
+}
+
+/// Строка «+2 СИЛ, −1 ХАР» по суммарным бонусам снаряжения.
+fn equipment_line(lang: Lang, bonuses: &[i8; 6]) -> String {
+    let mut parts = Vec::new();
+    for ability in Ability::ALL {
+        let bonus = bonuses[ability.index()];
+        if bonus != 0 {
+            parts.push(format!("{bonus:+} {}", text::ability(lang, ability)));
+        }
+    }
+    parts.join(", ")
 }

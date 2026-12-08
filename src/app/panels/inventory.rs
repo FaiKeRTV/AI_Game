@@ -1,21 +1,93 @@
-//! Правая панель: предметы, вес, золото и активные квесты.
+//! Правая панель: надетое снаряжение, сумка, вес, золото и активные квесты.
+//!
+//! Возвращает действие игрока (надеть/снять), которое применяет `app`.
 
 use eframe::egui;
 
+use crate::app::text;
 use crate::domain::GameState;
+use crate::domain::character::Ability;
+use crate::domain::equipment::Slot;
 use crate::domain::journal::QuestStatus;
 use crate::i18n::{self, Key, Lang};
 
-pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InventoryAction {
+    /// Надеть вещь из сумки по имени.
+    Equip(String),
+    /// Снять вещь из слота (для колец — с индексом).
+    Unequip(Slot, usize),
+}
+
+pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<InventoryAction> {
+    let mut action = None;
     ui.heading(i18n::t(lang, Key::PanelInventory));
     let inventory = state.inventory();
 
+    ui.label(i18n::t(lang, Key::EquipmentSlots));
+    egui::Grid::new("equipment_grid")
+        .num_columns(3)
+        .spacing([8.0, 2.0])
+        .show(ui, |ui| {
+            for slot in Slot::ALL {
+                for ring in 0..slot.capacity() {
+                    let slot_name = if slot.capacity() > 1 {
+                        format!("{} {}", slot.label(), ring + 1)
+                    } else {
+                        slot.label().to_owned()
+                    };
+                    ui.label(slot_name);
+                    match inventory.equipment().get(slot, ring) {
+                        Some(item) => {
+                            ui.label(format!("{} ({})", item.name(), item.rarity().label()));
+                            if ui.button(i18n::t(lang, Key::UnequipAction)).clicked() {
+                                action = Some(InventoryAction::Unequip(slot, ring));
+                            }
+                        }
+                        None => {
+                            ui.weak(i18n::t(lang, Key::SlotEmpty));
+                            ui.label("");
+                        }
+                    }
+                    ui.end_row();
+                }
+            }
+        });
+
+    let bonus_line = equipment_line(lang, &inventory.equipment_bonuses());
+    if !bonus_line.is_empty() {
+        ui.label(format!(
+            "{}: {}",
+            i18n::t(lang, Key::EquipmentTotal),
+            bonus_line
+        ));
+    }
+
+    ui.separator();
+    ui.label(format!(
+        "{}: {} / {}",
+        i18n::t(lang, Key::BagTitle),
+        inventory.bag_equipment().len(),
+        inventory.bag_capacity()
+    ));
+
     egui::ScrollArea::vertical()
-        .max_height(150.0)
+        .max_height(170.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            if inventory.items().is_empty() {
-                ui.weak(i18n::t(lang, Key::StatusNone));
+            if inventory.bag_equipment().is_empty() && inventory.items().is_empty() {
+                ui.weak(i18n::t(lang, Key::BagEmpty));
+            }
+            for item in inventory.bag_equipment() {
+                let label = format!(
+                    "{}: {} ({})",
+                    i18n::t(lang, Key::EquipAction),
+                    item.name(),
+                    item.slot().label()
+                );
+                if ui.button(label).clicked() {
+                    action = Some(InventoryAction::Equip(item.name().to_owned()));
+                }
             }
             for item in inventory.items() {
                 ui.label(format!(
@@ -56,4 +128,18 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
     for title in active {
         ui.label(title);
     }
+
+    action
+}
+
+/// Строка «+2 СИЛ, −1 ХАР» по суммарным бонусам снаряжения.
+fn equipment_line(lang: Lang, bonuses: &[i8; 6]) -> String {
+    let mut parts = Vec::new();
+    for ability in Ability::ALL {
+        let bonus = bonuses[ability.index()];
+        if bonus != 0 {
+            parts.push(format!("{bonus:+} {}", text::ability(lang, ability)));
+        }
+    }
+    parts.join(", ")
 }

@@ -5,12 +5,15 @@
 
 use uuid::Uuid;
 
+use super::character::Ability;
+use super::class::Class;
 use super::codex::CodexKind;
 use super::combat::{
     ActionProposal, AvailableResources, CombatError, Combatant, DamageKind, Encounter, Outcome,
     Range, ResourcePower, SceneFacts, Side, Tag,
 };
 use super::diary::DiaryKind;
+use super::equipment::{EquipItem, EquipmentError, Rarity, Slot, StatModifier};
 use super::events::SystemEvent;
 use super::journal::{Attitude, NpcStatus, QuestStatus};
 use super::memory::FactSource;
@@ -24,6 +27,60 @@ pub struct ItemSpec {
     pub qty: u32,
     #[serde(default)]
     pub weight: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StatModSpec {
+    pub ability: Ability,
+    #[serde(default)]
+    pub amount: i8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EquipSpec {
+    pub name: String,
+    #[serde(default)]
+    pub slot: Slot,
+    #[serde(default)]
+    pub rarity: Rarity,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub modifiers: Vec<StatModSpec>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub history: String,
+    #[serde(default)]
+    pub restricted_to: Vec<Class>,
+}
+
+impl EquipSpec {
+    pub fn into_item(self) -> Result<EquipItem, EquipmentError> {
+        let modifiers = self
+            .modifiers
+            .into_iter()
+            .map(|modifier| StatModifier::new(modifier.ability, modifier.amount))
+            .collect();
+        EquipItem::new(
+            self.name,
+            self.slot,
+            self.rarity,
+            self.unique,
+            modifiers,
+            self.description,
+            self.history,
+            self.restricted_to,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnequipSpec {
+    #[serde(default)]
+    pub slot: Slot,
+    #[serde(default)]
+    pub ring: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -137,7 +194,7 @@ const fn default_enemy_level() -> u8 {
 }
 
 const fn default_enemy_abilities() -> [u8; 6] {
-    [12; 6]
+    [1; 6]
 }
 
 fn default_enemy_range() -> Range {
@@ -186,6 +243,14 @@ pub struct StatePatch {
     pub location: Option<String>,
     pub add_items: Vec<ItemSpec>,
     pub remove_items: Vec<ItemSpec>,
+    /// Новое снаряжение кладётся в сумку.
+    pub add_equipment: Vec<EquipSpec>,
+    /// Надеть вещи из сумки по имени.
+    pub equip_items: Vec<String>,
+    /// Снять вещи из слотов.
+    pub unequip_slots: Vec<UnequipSpec>,
+    /// Потратить нераспределённые очки характеристик.
+    pub allocate_points: Vec<Ability>,
     pub add_npcs: Vec<NpcSpec>,
     pub npc_updates: Vec<NpcUpdate>,
     pub quests_add: Vec<QuestSpec>,
@@ -214,6 +279,8 @@ pub enum PatchReject {
     Memory(String),
     #[error("сила: {0}")]
     Power(String),
+    #[error("персонаж: {0}")]
+    Character(String),
     #[error("бой: {0}")]
     Combat(String),
     #[error("локация не может быть пустой")]
@@ -298,6 +365,38 @@ impl StatePatch {
                     qty: item.qty,
                 }),
                 Err(error) => rejects.push(PatchReject::Item(error.to_string())),
+            }
+        }
+
+        for spec in self.add_equipment {
+            match spec.into_item() {
+                Ok(item) => {
+                    let name = item.name().to_owned();
+                    match state.inventory_mut().add_equipment(item) {
+                        Ok(()) => events.push(SystemEvent::ItemAdded { name, qty: 1 }),
+                        Err(error) => rejects.push(PatchReject::Item(error.to_string())),
+                    }
+                }
+                Err(error) => rejects.push(PatchReject::Item(error.to_string())),
+            }
+        }
+
+        for name in self.equip_items {
+            let class = state.character().class();
+            if let Err(error) = state.inventory_mut().equip(&name, class) {
+                rejects.push(PatchReject::Item(error.to_string()));
+            }
+        }
+
+        for spec in self.unequip_slots {
+            if let Err(error) = state.inventory_mut().unequip(spec.slot, spec.ring) {
+                rejects.push(PatchReject::Item(error.to_string()));
+            }
+        }
+
+        for ability in self.allocate_points {
+            if let Err(error) = state.character_mut().allocate_point(ability) {
+                rejects.push(PatchReject::Character(error.to_string()));
             }
         }
 
@@ -582,6 +681,8 @@ impl StatePatch {
             }
         }
 
+        state.recompute_equipment();
+
         if rejects.is_empty() {
             Ok(AppliedPatch { events })
         } else {
@@ -736,7 +837,9 @@ mod tests {
     use crate::domain::journal::JournalError;
 
     fn state() -> GameState {
-        let hero = Character::new("Кейл", [14, 12, 13, 10, 15, 8], 45, 15).expect("валидный герой");
+        let hero =
+            Character::with_base("Кейл", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
+                .expect("валидный герой");
         GameState::new(hero, Inventory::new(20.0)).with_seed(3)
     }
 

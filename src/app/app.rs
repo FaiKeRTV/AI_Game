@@ -29,9 +29,10 @@ use crate::app::panels::{
 use crate::app::session::Session;
 use crate::app::theme;
 use crate::app::toast::Toasts;
-use crate::domain::patch::StatePatch;
+use crate::domain::patch::{StatePatch, UnequipSpec};
 use crate::domain::{
-    ActionProposal, Character, GameState, Inventory, PatchReject, Side, SystemEvent, TurnRole,
+    ActionProposal, Character, CharacterBuild, Class, GameState, Inventory, PatchReject, Side,
+    SystemEvent, TurnRole,
 };
 use crate::i18n::{self, Key, Lang};
 use crate::persistence::AppPaths;
@@ -61,6 +62,8 @@ pub struct AiGameApp {
     session: Session,
     world_rx: Option<Receiver<Result<WorldDraft, AiError>>>,
     new_game: NewGameState,
+    /// Заготовка героя, ожидающая черновик мира.
+    pending_build: Option<CharacterBuild>,
     settings: SettingsState,
     suggestions: Vec<String>,
     autosave: Autosave,
@@ -141,6 +144,7 @@ impl AiGameApp {
             session: Session::new(master),
             world_rx: None,
             new_game: NewGameState::default(),
+            pending_build: None,
             suggestions,
             autosave,
             seen_combat_events: 0,
@@ -207,7 +211,11 @@ impl AiGameApp {
 
     /// Создаёт кампанию из черновика мира, который вернул Мастер.
     fn start_from_draft(&mut self, draft: WorldDraft) {
-        let (state, applied, headline) = state_from_draft(draft);
+        let build = self
+            .pending_build
+            .take()
+            .unwrap_or_else(|| CharacterBuild::new("Странник", Class::Warrior));
+        let (state, applied, headline) = state_from_draft(draft, build);
 
         let mut log = NarrativeLog::default();
         match applied {
@@ -414,6 +422,15 @@ impl AiGameApp {
     fn submit(&mut self, ctx: &egui::Context, action: String) {
         let action = action.trim().to_owned();
         if action.is_empty() {
+            return;
+        }
+
+        // Пока есть нераспределённые очки характеристик, ход не продолжается:
+        // игрок должен потратить очко кнопкой «+1» в панели характеристик.
+        if self.state.character().has_unspent_points() {
+            let warning = i18n::t(self.lang, Key::UnspentPoints);
+            self.log.push_note(warning);
+            self.toasts.push(warning);
             return;
         }
 
@@ -669,7 +686,8 @@ impl AiGameApp {
 
         if let Some(action) = new_game::show(ctx, self.lang, &mut self.new_game) {
             match action {
-                NewGameAction::Generate(request) => {
+                NewGameAction::Generate(request, build) => {
+                    self.pending_build = Some(build);
                     self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
                     self.new_game.busy = true;
                 }
@@ -758,23 +776,42 @@ impl eframe::App for AiGameApp {
             ctx.request_repaint();
         }
 
+        let mut allocate = None;
         egui::SidePanel::left("left_panel")
-            .default_width(200.0)
+            .default_width(210.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    character::show(ui, &self.state, self.lang);
+                    allocate = character::show(ui, &self.state, self.lang);
                     ui.separator();
                     time_panel::show(ui, &self.state, self.lang);
                 });
             });
+        if let Some(ability) = allocate {
+            self.apply_patch(StatePatch {
+                allocate_points: vec![ability],
+                ..StatePatch::default()
+            });
+        }
 
+        let mut inventory_action = None;
         egui::SidePanel::right("right_panel")
-            .default_width(230.0)
+            .default_width(240.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    inventory::show(ui, &self.state, self.lang);
+                    inventory_action = inventory::show(ui, &self.state, self.lang);
                 });
             });
+        match inventory_action {
+            Some(inventory::InventoryAction::Equip(name)) => self.apply_patch(StatePatch {
+                equip_items: vec![name],
+                ..StatePatch::default()
+            }),
+            Some(inventory::InventoryAction::Unequip(slot, ring)) => self.apply_patch(StatePatch {
+                unequip_slots: vec![UnequipSpec { slot, ring }],
+                ..StatePatch::default()
+            }),
+            None => {}
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(id) = narrative::show(ui, &self.log, self.state.codex(), self.lang) {
@@ -949,9 +986,10 @@ fn combat_context(state: &GameState, facts: String) -> TurnContext {
     }
 }
 
-/// Собирает кампанию из черновика: герой, инвентарь и стартовый патч.
+/// Собирает кампанию из черновика и выбранной заготовки героя.
 fn state_from_draft(
     draft: WorldDraft,
+    build: CharacterBuild,
 ) -> (
     GameState,
     Result<Vec<SystemEvent>, Vec<PatchReject>>,
@@ -961,27 +999,34 @@ fn state_from_draft(
         name,
         premise,
         location,
-        hero_name,
-        stats,
-        max_hp,
-        ac,
         gold,
-        items,
         npcs,
         quests,
         facts,
+        ..
     } = draft;
 
-    let hero = Character::new(hero_name, stats, max_hp, ac)
-        .or_else(|_| Character::new("Странник", [12; 6], 30, 12))
-        .expect("запасной герой всегда валиден");
+    let class = build.class;
+    let hero_name = if build.name.trim().is_empty() {
+        "Странник".to_owned()
+    } else {
+        build.name.clone()
+    };
+    let mut hero = Character::new(hero_name, class, class.max_hp_level1(), class.base_ac())
+        .expect("заготовка героя всегда валидна");
+    hero.set_bio(build.bio.clone());
+
     let mut inventory = Inventory::new(60.0);
     inventory.earn(gold);
+    inventory
+        .equip_starting(class)
+        .expect("стартовое снаряжение помещается в сумку");
 
     let mut state = GameState::new(hero, inventory).with_seed(11);
+    // Стартовый набор героя определяет класс, а не черновик мира: иначе
+    // магу достались бы меч и щит из сгенерированного лута.
     let patch = StatePatch {
         location: Some(location),
-        add_items: items,
         add_npcs: npcs,
         quests_add: quests,
         memory_add: facts,
@@ -1148,7 +1193,8 @@ mod tests {
             })
             .expect("мир создан");
 
-        let (state, applied, headline) = state_from_draft(draft);
+        let (state, applied, headline) =
+            state_from_draft(draft, CharacterBuild::new("Кейл из Тарна", Class::Warrior));
         assert!(applied.is_ok(), "стартовый патч валиден");
         assert!(headline.contains("тёмное фэнтези"));
         assert_eq!(state.journal().npcs().len(), 3);
@@ -1248,6 +1294,7 @@ mod tests {
             session: Session::new(master),
             world_rx: None,
             new_game: NewGameState::default(),
+            pending_build: None,
             settings: SettingsState::new(AiConfig::default()),
             suggestions: Vec::new(),
             autosave: Autosave::new(
@@ -1394,7 +1441,7 @@ mod tests {
         let mut app = test_app(Arc::clone(&master) as Arc<dyn GameMaster>);
         // Ловкость 20: d20 + 5 всегда выше DC 1.
         app.state = GameState::new(
-            Character::new("Кейл", [20; 6], 45, 15).expect("герой"),
+            Character::with_base("Кейл", Class::Warrior, [20; 6], 45, 15).expect("герой"),
             Inventory::new(30.0),
         )
         .with_seed(5);

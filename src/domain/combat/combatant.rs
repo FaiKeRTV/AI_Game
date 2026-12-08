@@ -64,7 +64,7 @@ impl Combatant {
             side,
             hp: max_hp,
             max_hp,
-            abilities: abilities.map(|value| value.clamp(1, 20)),
+            abilities: abilities.map(|value| value.min(20)),
             level: level.max(1),
             damage,
             tags: Vec::new(),
@@ -174,10 +174,9 @@ impl Combatant {
         self.abilities[index]
     }
 
-    /// Модификатор характеристики по таблице D&D: `(score − 10) / 2`.
+    /// Модификатор характеристики равен её значению (база 0 = без бонуса).
     pub fn ability_mod(&self, ability: Ability) -> i8 {
-        let score = i16::from(self.ability_score(ability));
-        ((score - 10) / 2) as i8
+        self.ability_score(ability) as i8
     }
 
     pub fn has_condition(&self, condition: Condition) -> bool {
@@ -266,10 +265,10 @@ mod tests {
     }
 
     #[test]
-    fn ability_modifiers_follow_table() {
+    fn ability_modifiers_equal_scores() {
         let hero = fighter();
-        assert_eq!(hero.ability_mod(Ability::Strength), 2);
-        assert_eq!(hero.ability_mod(Ability::Charisma), -1);
+        assert_eq!(hero.ability_mod(Ability::Strength), 14);
+        assert_eq!(hero.ability_mod(Ability::Charisma), 8);
     }
 
     #[test]

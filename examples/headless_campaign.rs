@@ -8,12 +8,13 @@ use ai_game::domain::patch::{
     FactSpec, ItemSpec, NpcSpec, ObjectiveProgress, ObjectiveSpec, QuestSpec, QuestUpdate,
     StatePatch,
 };
-use ai_game::domain::{Character, GameState, Inventory};
+use ai_game::domain::{Character, Class, GameState, Inventory};
 use ai_game::persistence::{InMemorySaveRepository, SaveRepository, SlotId};
 use ai_game::rules::Rng;
 
 fn main() -> anyhow::Result<()> {
-    let hero = Character::new("Кейл из Тарна", [14, 12, 13, 10, 15, 8], 45, 15)?;
+    let hero =
+        Character::with_base("Кейл из Тарна", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)?;
     let mut state = GameState::new(hero, Inventory::new(60.0)).with_seed(7);
 
     for step in 0..20 {

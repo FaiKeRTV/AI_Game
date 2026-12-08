@@ -132,12 +132,13 @@ mod tests {
     use uuid::Uuid;
 
     fn combatant(id: u128, side: Side) -> Combatant {
+        // Значения характеристик равны их модификаторам (база 0 = без бонуса).
         Combatant::new(
             Uuid::from_u128(id),
             format!("боец {id}"),
             side,
             20,
-            [16, 12, 13, 10, 15, 8],
+            [3, 1, 2, 0, 5, 0],
             1,
             Dice::parse("1d8").expect("кости"),
             Range::Вплотную,

@@ -198,6 +198,7 @@ impl RawPatch {
             combat_proposal: self.combat_proposal,
             combat_auto: false,
             combat_force_end: false,
+            ..StatePatch::default()
         }
     }
 }

@@ -1,7 +1,11 @@
-//! Инвентарь: предметы, вес и золото.
+//! Инвентарь: сумка (предметы и снаряжение), надетая экипировка и золото.
 //!
-//! Инварианты: `gold >= 0`, суммарный вес не превышает вместимость,
-//! количество предмета всегда `> 0` (нулевые строки удаляются).
+//! Инварианты: `gold >= 0`, суммарный вес предметов не превышает вместимость,
+//! количество предмета всегда `> 0` (нулевые строки удаляются), число ячеек
+//! снаряжения в сумке не превышает лимит.
+
+use super::class::Class;
+use super::equipment::{EquipItem, Equipment, Slot};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
@@ -44,22 +48,51 @@ pub enum InventoryError {
     Capacity { weight: f32, capacity: f32 },
     #[error("вес и количество должны быть положительными")]
     InvalidItem,
+    #[error("сумка заполнена: {used} из {capacity} ячеек")]
+    BagFull { used: usize, capacity: usize },
+    #[error("в сумке нет снаряжения: {name}")]
+    NoEquipment { name: String },
+    #[error("слот пуст: {slot}")]
+    EmptySlot { slot: String },
+    #[error("снаряжение: {0}")]
+    Equipment(String),
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Inventory {
     items: Vec<Item>,
+    #[serde(default)]
+    bag_equipment: Vec<EquipItem>,
+    #[serde(default)]
+    equipment: Equipment,
     gold: i64,
     capacity: f32,
+    /// Лимит ячеек снаряжения в сумке.
+    #[serde(default = "default_bag_slots")]
+    bag_slots: usize,
+}
+
+const fn default_bag_slots() -> usize {
+    20
 }
 
 impl Inventory {
     pub fn new(capacity: f32) -> Self {
         Self {
             items: Vec::new(),
+            bag_equipment: Vec::new(),
+            equipment: Equipment::new(),
             gold: 0,
             capacity: capacity.max(0.0),
+            bag_slots: default_bag_slots(),
         }
+    }
+
+    /// Инвентарь с явным лимитом ячеек снаряжения.
+    pub fn with_bag_slots(capacity: f32, bag_slots: usize) -> Self {
+        let mut inventory = Self::new(capacity);
+        inventory.bag_slots = bag_slots;
+        inventory
     }
 
     pub fn gold(&self) -> i64 {
@@ -70,8 +103,24 @@ impl Inventory {
         self.capacity
     }
 
+    pub fn bag_capacity(&self) -> usize {
+        self.bag_slots
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+
+    pub fn bag_equipment(&self) -> &[EquipItem] {
+        &self.bag_equipment
+    }
+
+    pub fn equipment(&self) -> &Equipment {
+        &self.equipment
+    }
+
+    pub fn equipment_bonuses(&self) -> [i8; 6] {
+        self.equipment.bonuses()
     }
 
     pub fn carried_weight(&self) -> f32 {
@@ -149,11 +198,108 @@ impl Inventory {
         }
         Ok(())
     }
+
+    /// Кладёт снаряжение в сумку, если есть свободная ячейка.
+    pub fn add_equipment(&mut self, item: EquipItem) -> Result<(), InventoryError> {
+        if self.bag_equipment.len() >= self.bag_slots {
+            return Err(InventoryError::BagFull {
+                used: self.bag_equipment.len() + 1,
+                capacity: self.bag_slots,
+            });
+        }
+        self.bag_equipment.push(item);
+        Ok(())
+    }
+
+    /// Надевает вещь из сумки. Вытесненная вещь возвращается в сумку.
+    pub fn equip(&mut self, name: &str, class: Class) -> Result<(), InventoryError> {
+        let index = self
+            .bag_equipment
+            .iter()
+            .position(|item| item.name() == name)
+            .ok_or_else(|| InventoryError::NoEquipment {
+                name: name.to_owned(),
+            })?;
+
+        let item = &self.bag_equipment[index];
+        item.check_class(class)
+            .map_err(|error| InventoryError::Equipment(error.to_string()))?;
+
+        let displaced = self.equipment.displaced_count(item.slot());
+        let net = self.bag_equipment.len() - 1 + displaced;
+        if net > self.bag_slots {
+            return Err(InventoryError::BagFull {
+                used: net,
+                capacity: self.bag_slots,
+            });
+        }
+
+        let item = self.bag_equipment.remove(index);
+        let displaced_items = self.equipment.equip(item);
+        self.bag_equipment.extend(displaced_items);
+        Ok(())
+    }
+
+    /// Снимает вещь из слота обратно в сумку.
+    pub fn unequip(&mut self, slot: Slot, ring: usize) -> Result<(), InventoryError> {
+        if self.equipment.get(slot, ring).is_none() {
+            return Err(InventoryError::EmptySlot {
+                slot: slot.label().to_owned(),
+            });
+        }
+        if self.bag_equipment.len() >= self.bag_slots {
+            return Err(InventoryError::BagFull {
+                used: self.bag_equipment.len() + 1,
+                capacity: self.bag_slots,
+            });
+        }
+        let item = self
+            .equipment
+            .unequip(slot, ring)
+            .expect("слот проверен выше");
+        self.bag_equipment.push(item);
+        Ok(())
+    }
+
+    /// Выдаёт и сразу надевает стартовое снаряжение класса.
+    pub fn equip_starting(&mut self, class: Class) -> Result<(), InventoryError> {
+        let starting = class.starting_equipment();
+        for item in starting {
+            self.add_equipment(item)?;
+        }
+        // Надеваем по имени: у стартового набора слоты не пересекаются,
+        // поэтому вытеснения не происходит.
+        let names: Vec<String> = self
+            .bag_equipment
+            .iter()
+            .map(|item| item.name().to_owned())
+            .collect();
+        for name in names {
+            self.equip(&name, class)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::equipment::{Rarity, StatModifier};
+    use crate::domain::character::Ability;
+
+    fn sword(name: &str) -> EquipItem {
+        EquipItem::new(
+            name,
+            Slot::MainHand,
+            Rarity::Common,
+            false,
+            vec![StatModifier::new(Ability::Strength, 1)],
+            "",
+            "",
+            Vec::new(),
+        )
+        .expect("меч валиден")
+    }
 
     #[test]
     fn add_and_remove_items() {
@@ -214,5 +360,75 @@ mod tests {
         assert_eq!(inventory.gold(), 5);
         inventory.pay(5).expect("золота хватает");
         assert_eq!(inventory.gold(), 0);
+    }
+
+    #[test]
+    fn equip_and_unequip_updates_bonuses() {
+        let mut inventory = Inventory::new(10.0);
+        inventory.add_equipment(sword("Клинок")).expect("сумка пуста");
+        assert_eq!(inventory.bag_equipment().len(), 1);
+
+        inventory.equip("Клинок", Class::Warrior).expect("надето");
+        assert!(inventory.bag_equipment().is_empty());
+        assert_eq!(inventory.equipment_bonuses()[Ability::Strength.index()], 1);
+
+        inventory.unequip(Slot::MainHand, 0).expect("снято");
+        assert_eq!(inventory.bag_equipment().len(), 1);
+        assert_eq!(inventory.equipment_bonuses()[Ability::Strength.index()], 0);
+    }
+
+    #[test]
+    fn equip_displaces_old_item_into_bag() {
+        let mut inventory = Inventory::new(10.0);
+        inventory.add_equipment(sword("Старый")).expect("сумка");
+        inventory.add_equipment(sword("Новый")).expect("сумка");
+        inventory.equip("Старый", Class::Warrior).expect("надет");
+        inventory.equip("Новый", Class::Warrior).expect("надет");
+        assert_eq!(inventory.equipment().get(Slot::MainHand, 0).map(EquipItem::name), Some("Новый"));
+        assert_eq!(inventory.bag_equipment().len(), 1);
+        assert_eq!(inventory.bag_equipment()[0].name(), "Старый");
+    }
+
+    #[test]
+    fn bag_limit_is_enforced() {
+        let mut inventory = Inventory::with_bag_slots(10.0, 1);
+        inventory.add_equipment(sword("Первый")).expect("ячейка есть");
+        assert!(matches!(
+            inventory.add_equipment(sword("Второй")),
+            Err(InventoryError::BagFull { .. })
+        ));
+    }
+
+    #[test]
+    fn class_restriction_blocks_equip() {
+        let mut inventory = Inventory::new(10.0);
+        let focus = EquipItem::new(
+            "Фокус",
+            Slot::OffHand,
+            Rarity::Common,
+            false,
+            Vec::new(),
+            "",
+            "",
+            vec![Class::Mage],
+        )
+        .expect("фокус");
+        inventory.add_equipment(focus).expect("сумка");
+        assert!(matches!(
+            inventory.equip("Фокус", Class::Warrior),
+            Err(InventoryError::Equipment(_))
+        ));
+        inventory.equip("Фокус", Class::Mage).expect("маг носит");
+    }
+
+    #[test]
+    fn starting_equipment_is_equipped() {
+        let mut inventory = Inventory::new(10.0);
+        inventory
+            .equip_starting(Class::Warrior)
+            .expect("стартовый набор");
+        assert!(inventory.bag_equipment().is_empty());
+        assert!(inventory.equipment().get(Slot::MainHand, 0).is_some());
+        assert!(inventory.equipment_bonuses().iter().any(|bonus| *bonus > 0));
     }
 }
