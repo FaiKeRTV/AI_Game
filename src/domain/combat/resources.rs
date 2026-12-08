@@ -41,7 +41,11 @@ pub struct ResourcePower {
 }
 
 impl ResourcePower {
-    pub fn new(name: impl Into<String>, damage: Option<Dice>, damage_kind: Option<DamageKind>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        damage: Option<Dice>,
+        damage_kind: Option<DamageKind>,
+    ) -> Self {
         Self {
             name: name.into(),
             damage,
@@ -81,9 +85,7 @@ impl AvailableResources {
     }
 
     pub fn find_item(&self, name: &str) -> Option<&ResourceItem> {
-        self.items
-            .iter()
-            .find(|item| same_name(&item.name, name))
+        self.items.iter().find(|item| same_name(&item.name, name))
     }
 
     pub fn find_power(&self, name: &str) -> Option<&ResourcePower> {

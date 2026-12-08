@@ -3,7 +3,9 @@
 //! Сцену фиксирует движок при старте боя. ИИ не может добавить объект или
 //! поменять освещение — это защита от «взявшихся из ниоткуда» предметов.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Range {
     Вплотную,
     Близко,
@@ -45,7 +47,9 @@ impl Range {
         match self {
             Self::Вплотную => Self::Близко,
             Self::Близко => Self::Далеко,
-            Self::Далеко | Self::ВнеДосягаемости => Self::ВнеДосягаемости,
+            Self::Далеко | Self::ВнеДосягаемости => {
+                Self::ВнеДосягаемости
+            }
         }
     }
 }
@@ -151,9 +155,9 @@ impl SceneFacts {
 
     pub fn has_object(&self, name: &str) -> bool {
         let name = name.to_lowercase();
-        self.objects.iter().any(|object| {
-            object.name.to_lowercase() == name || object.id.to_lowercase() == name
-        })
+        self.objects
+            .iter()
+            .any(|object| object.name.to_lowercase() == name || object.id.to_lowercase() == name)
     }
 }
 

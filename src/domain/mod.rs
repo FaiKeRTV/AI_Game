@@ -29,9 +29,7 @@ pub use diary::{Diary, DiaryEntry, DiaryKind};
 pub use events::SystemEvent;
 pub use history::{History, TurnRecord, TurnRole};
 pub use inventory::{Inventory, InventoryError, Item};
-pub use journal::{
-    Attitude, Journal, JournalError, Npc, NpcStatus, Objective, Quest, QuestStatus,
-};
+pub use journal::{Attitude, Journal, JournalError, Npc, NpcStatus, Objective, Quest, QuestStatus};
 pub use memory::{FactSource, Memory, MemoryError, MemoryFact};
 pub use patch::{AppliedPatch, PatchReject, StatePatch};
 pub use powers::{Power, PowerError, Powers};

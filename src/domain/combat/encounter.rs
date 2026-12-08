@@ -20,6 +20,8 @@ pub enum Outcome {
     Победа,
     Поражение,
     Бегство,
+    /// Бой прерван игроком: победителя нет, опыт не начисляется.
+    Прерван,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -163,6 +165,19 @@ impl Encounter {
         }
     }
 
+    /// Принудительно закрывает бой заданным исходом.
+    ///
+    /// Нужен интерфейсу (кнопка «завершить бой»): когда механика не может
+    /// определить победителя, игрок сам решает свернуть сцену. На уже
+    /// завершённом бою метод ничего не делает.
+    pub fn force_end(&mut self, outcome: Outcome) {
+        if self.is_finished() {
+            return;
+        }
+        self.phase = Phase::Завершён { outcome };
+        self.log.push(CombatEvent::Finished { outcome });
+    }
+
     pub fn combatant(&self, id: Uuid) -> Option<&Combatant> {
         self.combatants
             .iter()
@@ -203,7 +218,9 @@ impl Encounter {
             return Ok(events);
         }
 
-        let actor_index = self.index(actor_id).ok_or(IntentReject::НеизвестныйУчастник)?;
+        let actor_index = self
+            .index(actor_id)
+            .ok_or(IntentReject::НеизвестныйУчастник)?;
         let target_index = proposal.target.and_then(|id| self.index(id));
 
         let spec = modifiers::build_check(self, &proposal);
@@ -493,7 +510,10 @@ mod tests {
         assert!(encounter.last_check().is_some());
 
         let reject = encounter
-            .execute(ActionProposal::attack(hero, goblin), &mut FixedRng::new([10]))
+            .execute(
+                ActionProposal::attack(hero, goblin),
+                &mut FixedRng::new([10]),
+            )
             .expect_err("действие уже потрачено");
         assert_eq!(reject, IntentReject::УжеДействовал);
     }
@@ -592,6 +612,24 @@ mod tests {
             encounter.execute(ActionProposal::end_turn(hero), &mut FixedRng::new([])),
             Err(IntentReject::БойЗавершён)
         );
+    }
+
+    #[test]
+    fn force_end_sets_aborted_outcome() {
+        let mut encounter = encounter();
+        let hero = Uuid::from_u128(1);
+        encounter.force_end(Outcome::Прерван);
+
+        assert!(encounter.is_finished());
+        assert_eq!(encounter.outcome(), Some(Outcome::Прерван));
+        assert_eq!(
+            encounter.execute(ActionProposal::end_turn(hero), &mut FixedRng::new([])),
+            Err(IntentReject::БойЗавершён)
+        );
+
+        // Повторный вызов безопасен и не перезаписывает уже принятый исход.
+        encounter.force_end(Outcome::Победа);
+        assert_eq!(encounter.outcome(), Some(Outcome::Прерван));
     }
 
     #[test]

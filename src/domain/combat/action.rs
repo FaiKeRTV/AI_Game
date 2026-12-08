@@ -97,13 +97,17 @@ impl ActionKind {
     pub fn from_key(key: &str) -> Option<Self> {
         match key.trim().to_lowercase().as_str() {
             "атака" | "attack" | "ударить" | "удар" | "strike" => Some(Self::Атака),
-            "прицельный_удар" | "aimed" | "aimed_attack" | "aim" => Some(Self::ПрицельныйУдар),
+            "прицельный_удар" | "aimed" | "aimed_attack" | "aim" => {
+                Some(Self::ПрицельныйУдар)
+            }
             "захват" | "grapple" | "grab" => Some(Self::Захват),
             "толчок" | "shove" | "push" => Some(Self::Толчок),
             "защита" | "defend" | "block" | "dodge" => Some(Self::Защита),
             "сблизиться" | "approach" | "close_in" => Some(Self::Сблизиться),
             "отступить" | "retreat" | "back_off" => Some(Self::Отступить),
-            "использовать_предмет" | "use_item" | "item" => Some(Self::ИспользоватьПредмет),
+            "использовать_предмет" | "use_item" | "item" => {
+                Some(Self::ИспользоватьПредмет)
+            }
             "применить_силу" | "cast" | "spell" | "power" => Some(Self::ПрименитьСилу),
             "переговоры" | "talk" | "parley" => Some(Self::Переговоры),
             "импровизация" | "improvise" | "other" => Some(Self::Импровизация),
@@ -157,7 +161,9 @@ pub enum ResourceRef {
 impl ResourceRef {
     pub fn name(&self) -> &str {
         match self {
-            Self::Предмет { name } | Self::Заклинание { name } | Self::ОбъектСцены { name } => name,
+            Self::Предмет { name } | Self::Заклинание { name } | Self::ОбъектСцены { name } => {
+                name
+            }
         }
     }
 }
@@ -182,7 +188,12 @@ impl ActionProposal {
     pub fn aimed(actor: Uuid, target: Uuid, zone: Zone) -> Self {
         Self {
             zone: Some(zone),
-            ..Self::simple(actor, ActionKind::ПрицельныйУдар, Some(target), Ability::Dexterity)
+            ..Self::simple(
+                actor,
+                ActionKind::ПрицельныйУдар,
+                Some(target),
+                Ability::Dexterity,
+            )
         }
     }
 
@@ -213,7 +224,12 @@ impl ActionProposal {
     pub fn use_item(actor: Uuid, name: impl Into<String>, target: Option<Uuid>) -> Self {
         Self {
             resource: Some(ResourceRef::Предмет { name: name.into() }),
-            ..Self::simple(actor, ActionKind::ИспользоватьПредмет, target, Ability::Dexterity)
+            ..Self::simple(
+                actor,
+                ActionKind::ИспользоватьПредмет,
+                target,
+                Ability::Dexterity,
+            )
         }
     }
 
@@ -226,7 +242,12 @@ impl ActionProposal {
         Self {
             resource: Some(ResourceRef::Заклинание { name: name.into() }),
             damage_kind: kind,
-            ..Self::simple(actor, ActionKind::ПрименитьСилу, target, Ability::Intelligence)
+            ..Self::simple(
+                actor,
+                ActionKind::ПрименитьСилу,
+                target,
+                Ability::Intelligence,
+            )
         }
     }
 
@@ -314,7 +335,10 @@ mod tests {
     #[test]
     fn kind_parses_english_and_russian_keys() {
         assert_eq!(ActionKind::from_key("attack"), Some(ActionKind::Атака));
-        assert_eq!(ActionKind::from_key("Прицельный_удар"), Some(ActionKind::ПрицельныйУдар));
+        assert_eq!(
+            ActionKind::from_key("Прицельный_удар"),
+            Some(ActionKind::ПрицельныйУдар)
+        );
         assert_eq!(ActionKind::from_key("нет такого"), None);
     }
 }

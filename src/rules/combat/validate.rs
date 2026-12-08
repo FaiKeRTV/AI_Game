@@ -54,7 +54,8 @@ pub fn check(encounter: &Encounter, proposal: &ActionProposal) -> Result<(), Int
 
     check_resource(encounter, proposal)?;
 
-    if actor.has_condition(Condition::Схвачен) && proposal.kind == ActionKind::Отступить {
+    if actor.has_condition(Condition::Схвачен) && proposal.kind == ActionKind::Отступить
+    {
         return Err(IntentReject::НевозможноСостояние {
             why: "схвачен и не может отступить".to_owned(),
         });
@@ -127,7 +128,9 @@ mod tests {
         scene.add_object(SceneObject::new("barrel", "Бочка"));
         let mut resources = AvailableResources::new();
         resources.items.push(ResourceItem::new("Зелье", 1));
-        resources.powers.push(ResourcePower::new("Огненный шар", None, None));
+        resources
+            .powers
+            .push(ResourcePower::new("Огненный шар", None, None));
         Encounter::new(
             scene,
             vec![
@@ -204,13 +207,7 @@ mod tests {
     #[test]
     fn existing_item_and_power_are_allowed() {
         let encounter = encounter();
-        assert!(
-            check(
-                &encounter,
-                &ActionProposal::use_item(hero(), "Зелье", None)
-            )
-            .is_ok()
-        );
+        assert!(check(&encounter, &ActionProposal::use_item(hero(), "Зелье", None)).is_ok());
         assert!(
             check(
                 &encounter,
@@ -262,7 +259,10 @@ mod tests {
         );
 
         encounter
-            .execute(ActionProposal::defend(hero()), &mut crate::rules::FixedRng::new([15]))
+            .execute(
+                ActionProposal::defend(hero()),
+                &mut crate::rules::FixedRng::new([15]),
+            )
             .expect("защита");
         assert_eq!(
             check(&encounter, &ActionProposal::attack(hero(), enemy())),

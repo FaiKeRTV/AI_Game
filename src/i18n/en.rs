@@ -75,6 +75,9 @@ pub fn tr(key: Key) -> &'static str {
             "Describe your action in words: \"hit the goblin in the knee\", \"retreat\", \"use a potion\"."
         }
         Key::CombatEnemies => "Enemies",
+        Key::CombatForceEnd => "End combat",
+        Key::CombatForceEndConfirm => "Abort the fight?",
+        Key::CombatAborted => "Combat aborted",
         Key::EventAttack => "Attack",
         Key::EventHit => "hit",
         Key::EventMiss => "miss",

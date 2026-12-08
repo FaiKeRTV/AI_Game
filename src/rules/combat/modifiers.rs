@@ -216,10 +216,9 @@ mod tests {
         };
         let spec = build_check(&encounter, &proposal);
         assert!(
-            spec.modifiers
-                .iter()
-                .any(|modifier| modifier.source == ModifierSource::Уязвимость
-                    && modifier.value == 5)
+            spec.modifiers.iter().any(|modifier| modifier.source
+                == ModifierSource::Уязвимость
+                && modifier.value == 5)
         );
     }
 

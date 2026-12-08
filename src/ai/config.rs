@@ -127,7 +127,10 @@ fn is_loopback_or_private(host: &str) -> bool {
     }
     let octets: Vec<&str> = host.split('.').collect();
     if octets.len() == 4 {
-        let parsed: Vec<u8> = octets.iter().filter_map(|octet| octet.parse().ok()).collect();
+        let parsed: Vec<u8> = octets
+            .iter()
+            .filter_map(|octet| octet.parse().ok())
+            .collect();
         if parsed.len() == 4 {
             let (a, b) = (parsed[0], parsed[1]);
             return a == 0
@@ -298,6 +301,9 @@ mod tests {
     #[test]
     fn portable_path_points_next_to_the_executable() {
         let path = AiConfig::portable_path().expect("у тестового бинаря есть путь");
-        assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("ai.json"));
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("ai.json")
+        );
     }
 }

@@ -85,6 +85,7 @@ pub fn outcome(lang: Lang, value: Outcome) -> &'static str {
         Outcome::Победа => i18n::t(lang, Key::CombatVictory),
         Outcome::Поражение => i18n::t(lang, Key::CombatDefeat),
         Outcome::Бегство => i18n::t(lang, Key::CombatFled),
+        Outcome::Прерван => i18n::t(lang, Key::CombatAborted),
     }
 }
 
@@ -193,7 +194,11 @@ pub fn combat_event(lang: Lang, event: &CombatEvent, name_of: &dyn Fn(Uuid) -> S
                 },
                 None => String::new(),
             };
-            format!("{} → {}: −{amount}{kind}", name_of(*actor), name_of(*target))
+            format!(
+                "{} → {}: −{amount}{kind}",
+                name_of(*actor),
+                name_of(*target)
+            )
         }
         CombatEvent::Condition {
             target,

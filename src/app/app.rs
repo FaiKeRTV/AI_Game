@@ -16,11 +16,12 @@ use crate::app::autosave::Autosave;
 use crate::app::demo;
 use crate::app::log::NarrativeLog;
 use crate::app::panels::codex::CodexState;
+use crate::app::panels::combat::CombatState;
 use crate::app::panels::input::{InputAction, InputState};
 use crate::app::panels::journal::{JournalAction, JournalState, JournalTab};
-use crate::app::panels::spellbook::SpellbookState;
 use crate::app::panels::new_game::{NewGameAction, NewGameState};
 use crate::app::panels::settings::{SettingsAction, SettingsState};
+use crate::app::panels::spellbook::SpellbookState;
 use crate::app::panels::{
     character, codex, combat, input, inventory, journal, narrative, new_game, settings, spellbook,
     status_bar, time_panel,
@@ -55,6 +56,7 @@ pub struct AiGameApp {
     input: InputState,
     journal: JournalState,
     spellbook: SpellbookState,
+    combat: CombatState,
     codex: CodexState,
     session: Session,
     world_rx: Option<Receiver<Result<WorldDraft, AiError>>>,
@@ -134,6 +136,7 @@ impl AiGameApp {
             input: InputState::default(),
             journal: JournalState::default(),
             spellbook: SpellbookState::default(),
+            combat: CombatState::default(),
             codex: CodexState::default(),
             session: Session::new(master),
             world_rx: None,
@@ -414,6 +417,17 @@ impl AiGameApp {
             return;
         }
 
+        // Завершённый бой уже показан игроку: любой следующий ход убирает его
+        // из состояния, и действие идёт как обычный ход вне боя.
+        if self
+            .state
+            .encounter()
+            .is_some_and(|encounter| encounter.is_finished())
+        {
+            self.apply_patch(StatePatch::default());
+            self.seen_combat_events = 0;
+        }
+
         // В бою ход целиком принадлежит движку: ИИ не описывает механику
         // и не может добавить герою снаряжение, которого у него нет.
         if self.state.encounter().is_some() {
@@ -609,6 +623,18 @@ impl AiGameApp {
         self.seen_combat_events = events.len();
     }
 
+    /// Принудительно завершает бой исходом «прерван»: итог уходит в ленту,
+    /// после чего завершённый бой убирается из состояния — панель закрывается.
+    fn force_end_combat(&mut self) {
+        self.apply_patch(StatePatch {
+            combat_force_end: true,
+            ..StatePatch::default()
+        });
+        self.sync_combat_log();
+        self.apply_patch(StatePatch::default());
+        self.seen_combat_events = 0;
+    }
+
     fn autosave_now(&mut self) {
         if self.autosave.save(&self.state).is_err() {
             self.toasts.push(i18n::t(self.lang, Key::ToastSaveFailed));
@@ -718,13 +744,18 @@ impl eframe::App for AiGameApp {
             None => {}
         }
 
+        let mut combat_action = None;
         if self.state.encounter().is_some() {
             egui::TopBottomPanel::bottom("combat")
                 .resizable(true)
                 .default_height(300.0)
                 .show(ctx, |ui| {
-                    combat::show(ui, &self.state, self.lang);
+                    combat_action = combat::show(ui, &self.state, self.lang, &mut self.combat);
                 });
+        }
+        if combat_action == Some(combat::CombatAction::ForceEnd) {
+            self.force_end_combat();
+            ctx.request_repaint();
         }
 
         egui::SidePanel::left("left_panel")
@@ -769,7 +800,15 @@ impl eframe::App for AiGameApp {
 /// хода, чтобы Мастер не мог описать «магию из ниоткуда».
 fn casting_unknown_power(state: &GameState, action: &str) -> bool {
     let lower = action.to_lowercase();
-    let casts = ["примен", "произн", "сотвор", "каст", "налож", "прочти", "читаю"];
+    let casts = [
+        "примен",
+        "произн",
+        "сотвор",
+        "каст",
+        "налож",
+        "прочти",
+        "читаю",
+    ];
     let magical = ["заклин", "чары", "маги", "силу", "силы"];
     if !casts.iter().any(|needle| lower.contains(needle))
         || !magical.iter().any(|needle| lower.contains(needle))
@@ -1004,6 +1043,22 @@ mod tests {
     }
 
     #[test]
+    fn force_end_button_closes_combat_and_logs_outcome() {
+        let master: Arc<dyn GameMaster> = Arc::new(FakeMaster::default());
+        let mut app = test_app(master);
+        assert!(app.state.encounter().is_some(), "демо начинается с боя");
+        let before = app.log.len();
+
+        app.force_end_combat();
+
+        assert!(
+            app.state.encounter().is_none(),
+            "бой убирается из состояния"
+        );
+        assert!(app.log.len() > before, "итог боя попадает в ленту");
+    }
+
+    #[test]
     fn startup_restores_last_player_turns() {
         let mut state = demo::demo_state();
         for index in 0..12 {
@@ -1026,10 +1081,18 @@ mod tests {
             .map(|entry| entry.text())
             .collect();
 
-        assert_eq!(player_lines.len(), RESTORED_TURNS, "поднимаем ровно 10 ходов");
+        assert_eq!(
+            player_lines.len(),
+            RESTORED_TURNS,
+            "поднимаем ровно 10 ходов"
+        );
         assert_eq!(player_lines.first(), Some(&"ход 2"));
         assert_eq!(player_lines.last(), Some(&"ход 11"));
-        assert_eq!(master_lines.len(), RESTORED_TURNS, "ответы Мастера тоже сохранены");
+        assert_eq!(
+            master_lines.len(),
+            RESTORED_TURNS,
+            "ответы Мастера тоже сохранены"
+        );
         assert_eq!(master_lines.first(), Some(&"ответ 2"));
 
         assert_eq!(recent.len(), RECENT_LIMIT);
@@ -1134,6 +1197,7 @@ mod tests {
         };
         let mut spellbook_state = SpellbookState { open: true };
         let mut input = InputState::default();
+        let mut combat_state = CombatState::default();
         let mut new_game_state = NewGameState {
             open: true,
             genre: "тёмное фэнтези".to_owned(),
@@ -1149,7 +1213,7 @@ mod tests {
                 inventory::show(ui, &state, Lang::Ru);
                 let _ = status_bar::show(ui, &state, Lang::Ru);
                 let _ = narrative::show(ui, &log, state.codex(), Lang::Ru);
-                let _ = combat::show(ui, &state, Lang::Ru);
+                let _ = combat::show(ui, &state, Lang::Ru, &mut combat_state);
                 let _ = input::show(ui, &mut input, Lang::Ru, &SessionState::Idle, &[]);
             });
             let _ = journal::show(ctx, &state, Lang::Ru, &mut journal);
@@ -1179,6 +1243,7 @@ mod tests {
             input: InputState::default(),
             journal: JournalState::default(),
             spellbook: SpellbookState::default(),
+            combat: CombatState::default(),
             codex: CodexState::default(),
             session: Session::new(master),
             world_rx: None,

@@ -77,9 +77,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             action.journal = ui.button(i18n::t(lang, Key::JournalWindow)).clicked();
-            action.spellbook = ui
-                .button(i18n::t(lang, Key::SpellbookWindow))
-                .clicked();
+            action.spellbook = ui.button(i18n::t(lang, Key::SpellbookWindow)).clicked();
         });
     });
 

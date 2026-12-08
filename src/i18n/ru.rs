@@ -75,6 +75,9 @@ pub fn tr(key: Key) -> &'static str {
             "Опишите действие словами: «ударить гоблина в колено», «отступить», «использовать зелье»."
         }
         Key::CombatEnemies => "Врагов",
+        Key::CombatForceEnd => "Завершить бой",
+        Key::CombatForceEndConfirm => "Прервать бой?",
+        Key::CombatAborted => "Бой прерван",
         Key::EventAttack => "Атака",
         Key::EventHit => "попадание",
         Key::EventMiss => "промах",

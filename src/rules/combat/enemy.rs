@@ -73,14 +73,20 @@ mod tests {
     fn distant_enemy_approaches() {
         let encounter = encounter(Range::Далеко);
         let proposal = decide(&encounter, Uuid::from_u128(2));
-        assert_eq!(proposal.kind, crate::domain::combat::action::ActionKind::Сблизиться);
+        assert_eq!(
+            proposal.kind,
+            crate::domain::combat::action::ActionKind::Сблизиться
+        );
     }
 
     #[test]
     fn adjacent_enemy_attacks() {
         let encounter = encounter(Range::Вплотную);
         let proposal = decide(&encounter, Uuid::from_u128(2));
-        assert_eq!(proposal.kind, crate::domain::combat::action::ActionKind::Атака);
+        assert_eq!(
+            proposal.kind,
+            crate::domain::combat::action::ActionKind::Атака
+        );
         assert_eq!(proposal.target, Some(Uuid::from_u128(1)));
     }
 
@@ -93,20 +99,20 @@ mod tests {
         }
         let mut battle = Encounter::new(
             SceneFacts::new("Арена"),
-            vec![
-                combatant(1, Side::Игрок, Range::Вплотную),
-                {
-                    let mut enemy = combatant(2, Side::Враг, Range::Вплотную);
-                    enemy = enemy.with_morale(-1);
-                    enemy.take_damage(8);
-                    enemy
-                },
-            ],
+            vec![combatant(1, Side::Игрок, Range::Вплотную), {
+                let mut enemy = combatant(2, Side::Враг, Range::Вплотную);
+                enemy = enemy.with_morale(-1);
+                enemy.take_damage(8);
+                enemy
+            }],
             AvailableResources::new(),
         )
         .expect("бой");
         let proposal = decide(&battle, Uuid::from_u128(2));
-        assert_eq!(proposal.kind, crate::domain::combat::action::ActionKind::Отступить);
+        assert_eq!(
+            proposal.kind,
+            crate::domain::combat::action::ActionKind::Отступить
+        );
         let _ = &mut encounter;
         let _ = &mut battle;
     }

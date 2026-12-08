@@ -13,7 +13,11 @@ use crate::domain::time::GameTime;
 fn is_significant(kind: DiaryKind) -> bool {
     matches!(
         kind,
-        DiaryKind::Сюжет | DiaryKind::Встреча | DiaryKind::Находка | DiaryKind::Бой | DiaryKind::Война
+        DiaryKind::Сюжет
+            | DiaryKind::Встреча
+            | DiaryKind::Находка
+            | DiaryKind::Бой
+            | DiaryKind::Война
     )
 }
 
@@ -54,9 +58,7 @@ pub fn close_chapter(
     tags.extend(tags_from(location));
     tags.truncate(MAX_TAGS);
 
-    Some(chronicle.push(
-        &title, &summary, location, tags, from, to, importance,
-    ))
+    Some(chronicle.push(&title, &summary, location, tags, from, to, importance))
 }
 
 /// Заголовок главы: первая значимая запись, иначе последняя, иначе локация.

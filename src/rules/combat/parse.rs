@@ -7,23 +7,25 @@
 use uuid::Uuid;
 
 use crate::domain::character::Ability;
-use crate::domain::powers::name_matches;
 use crate::domain::combat::action::{ActionKind, ActionProposal, ResourceRef, Zone};
 use crate::domain::combat::encounter::Encounter;
 use crate::domain::combat::tags::DamageKind;
+use crate::domain::powers::name_matches;
 
 pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
     let lower = text.to_lowercase();
     let target = pick_target(&lower, encounter, actor);
 
-    if contains_any(&lower, &["конец хода", "пропустить", "ждать", "завершить ход"]) {
+    if contains_any(
+        &lower,
+        &["конец хода", "пропустить", "ждать", "завершить ход"],
+    ) {
         return with_goal(ActionProposal::end_turn(actor), text);
     }
 
     // Удар названным оружием — это атака, а не «использование предмета»:
     // предмет не тратится, а `validate` проверит, что он вообще есть.
-    let attack_with_weapon =
-        weapon_word(&lower).is_some() && contains_any(&lower, ATTACK_VERBS);
+    let attack_with_weapon = weapon_word(&lower).is_some() && contains_any(&lower, ATTACK_VERBS);
 
     if let Some((name, kind)) = find_power(&lower, encounter) {
         return ActionProposal {
@@ -38,9 +40,7 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
         };
     }
 
-    if !attack_with_weapon
-        && let Some((name, kind)) = find_item(&lower, encounter)
-    {
+    if !attack_with_weapon && let Some((name, kind)) = find_item(&lower, encounter) {
         return ActionProposal {
             actor,
             kind: ActionKind::ИспользоватьПредмет,
@@ -52,7 +52,6 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
             goal: text.to_owned(),
         };
     }
-
 
     // Стихия без известной силы или предмета — не «магия из ниоткуда»:
     // ссылка на отсутствующую силу заставит `validate` отклонить действие.
@@ -86,16 +85,19 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
         };
     }
 
-    if contains_any(&lower, &["защит", "блок", "уклон", "прикры", "заслон"]) {
+    if contains_any(&lower, &["защит", "блок", "уклон", "прикры", "заслон"])
+    {
         return with_goal(ActionProposal::defend(actor), text);
     }
     if contains_any(&lower, &["отступ", "отход", "беж", "отбег", "назад"]) {
         return with_goal(ActionProposal::retreat(actor), text);
     }
-    if contains_any(&lower, &["сблиз", "подой", "подбег", "вплотн", "брось"]) {
+    if contains_any(&lower, &["сблиз", "подой", "подбег", "вплотн", "брось"])
+    {
         return with_goal(ActionProposal::approach(actor), text);
     }
-    if contains_any(&lower, &["переговор", "сдавай", "пощад", "сдаться", "мир"]) {
+    if contains_any(&lower, &["переговор", "сдавай", "пощад", "сдаться", "мир"])
+    {
         return with_goal(
             ActionProposal {
                 kind: ActionKind::Переговоры,
@@ -144,8 +146,20 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
 
 /// Глаголы удара: с ними упоминание оружия означает атаку, а не применение.
 const ATTACK_VERBS: &[&str] = &[
-    "удар", "бить", "бью", "бей", "реж", "руб", "кол", "атак", "стрел", "ткн", "пронз",
-    "замах", "напад", "порез",
+    "удар",
+    "бить",
+    "бью",
+    "бей",
+    "реж",
+    "руб",
+    "кол",
+    "атак",
+    "стрел",
+    "ткн",
+    "пронз",
+    "замах",
+    "напад",
+    "порез",
 ];
 
 /// Канонические названия оружия, упоминание которого требует предмета.
@@ -265,7 +279,8 @@ fn find_item(lower: &str, encounter: &Encounter) -> Option<(String, Option<Damag
         .map(|item| {
             (
                 item.name.clone(),
-                item.damage_kind.or_else(|| kind_from_words(&item.name.to_lowercase())),
+                item.damage_kind
+                    .or_else(|| kind_from_words(&item.name.to_lowercase())),
             )
         })
 }
@@ -372,9 +387,18 @@ mod tests {
     #[test]
     fn movement_and_defense_need_no_target() {
         let encounter = encounter(Vec::new());
-        assert_eq!(parse("отступить", actor(), &encounter).kind, ActionKind::Отступить);
-        assert_eq!(parse("прикрыться", actor(), &encounter).kind, ActionKind::Защита);
-        assert_eq!(parse("сблизиться", actor(), &encounter).kind, ActionKind::Сблизиться);
+        assert_eq!(
+            parse("отступить", actor(), &encounter).kind,
+            ActionKind::Отступить
+        );
+        assert_eq!(
+            parse("прикрыться", actor(), &encounter).kind,
+            ActionKind::Защита
+        );
+        assert_eq!(
+            parse("сблизиться", actor(), &encounter).kind,
+            ActionKind::Сблизиться
+        );
     }
 
     #[test]
@@ -420,7 +444,11 @@ mod tests {
     fn owned_weapon_is_an_attack_not_item_use() {
         let encounter = encounter(vec![ResourceItem::new("Ржавый меч", 1)]);
         let proposal = parse("ударить мечом гоблина", actor(), &encounter);
-        assert_eq!(proposal.kind, ActionKind::Атака, "оружие не тратится как предмет");
+        assert_eq!(
+            proposal.kind,
+            ActionKind::Атака,
+            "оружие не тратится как предмет"
+        );
         assert_eq!(
             proposal.resource,
             Some(ResourceRef::Предмет {
@@ -450,13 +478,13 @@ mod tests {
     #[test]
     fn learned_power_is_found_in_any_case() {
         let mut resources = AvailableResources::new();
-        resources.powers.push(
-            crate::domain::combat::resources::ResourcePower::new(
+        resources
+            .powers
+            .push(crate::domain::combat::resources::ResourcePower::new(
                 "Ледяная игла",
                 None,
                 Some(DamageKind::Холод),
-            ),
-        );
+            ));
         let encounter = Encounter::new(
             SceneFacts::new("Арена"),
             vec![

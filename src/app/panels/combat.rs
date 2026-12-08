@@ -10,13 +10,39 @@ use crate::domain::GameState;
 use crate::domain::combat::{Range, Side};
 use crate::i18n::{self, Key, Lang};
 
-pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
+/// Намерение игрока, которое панель боя возвращает приложению.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombatAction {
+    /// Принудительно завершить бой.
+    ForceEnd,
+}
+
+/// Локальное состояние панели: подтверждение опасных действий.
+#[derive(Debug, Default)]
+pub struct CombatState {
+    /// Первый клик по кнопке завершения ждёт подтверждения.
+    pub confirm: bool,
+}
+
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &GameState,
+    lang: Lang,
+    panel: &mut CombatState,
+) -> Option<CombatAction> {
     ui.heading(i18n::t(lang, Key::PanelCombat));
 
     let Some(encounter) = state.encounter() else {
+        panel.confirm = false;
         ui.weak(i18n::t(lang, Key::CombatNoEncounter));
-        return;
+        return None;
     };
+
+    if encounter.is_finished() {
+        panel.confirm = false;
+    }
+
+    let mut action = None;
 
     ui.horizontal(|ui| {
         ui.label(format!(
@@ -38,6 +64,24 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
             Some(Side::Враг) => i18n::t(lang, Key::CombatEnemyTurn),
             None => i18n::t(lang, Key::CombatFinished),
         });
+
+        if !encounter.is_finished() {
+            ui.separator();
+            if panel.confirm {
+                if ui
+                    .button(i18n::t(lang, Key::CombatForceEndConfirm))
+                    .clicked()
+                {
+                    panel.confirm = false;
+                    action = Some(CombatAction::ForceEnd);
+                }
+                if ui.button(i18n::t(lang, Key::Cancel)).clicked() {
+                    panel.confirm = false;
+                }
+            } else if ui.button(i18n::t(lang, Key::CombatForceEnd)).clicked() {
+                panel.confirm = true;
+            }
+        }
     });
 
     if let Some(outcome) = encounter.outcome() {
@@ -47,7 +91,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
             i18n::t(lang, Key::CombatFinished),
             crate::app::text::outcome(lang, outcome)
         ));
-        return;
+        return action;
     }
 
     let scene = encounter.scene();
@@ -63,7 +107,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
         .iter()
         .find(|c| c.side() == Side::Игрок && c.is_alive())
     else {
-        return;
+        return action;
     };
 
     ui.separator();
@@ -98,6 +142,8 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) {
 
     ui.add_space(4.0);
     ui.weak(i18n::t(lang, Key::CombatHint));
+
+    action
 }
 
 fn range_label(lang: Lang, range: Range) -> &'static str {

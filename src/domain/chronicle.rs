@@ -169,7 +169,8 @@ impl Chronicle {
                 if !location.is_empty() && !chapter_location.is_empty() {
                     if chapter_location == location {
                         score += 3;
-                    } else if chapter_location.contains(&location) || location.contains(&chapter_location)
+                    } else if chapter_location.contains(&location)
+                        || location.contains(&chapter_location)
                     {
                         score += 1;
                     }
@@ -266,7 +267,15 @@ mod tests {
         assert_eq!(chronicle.chapters()[1].title(), "Позже");
 
         let long = "а".repeat(MAX_SUMMARY_CHARS + 50);
-        chronicle.push("Длинная", &long, "Лес", Vec::new(), GameTime::start(), GameTime::start(), 9);
+        chronicle.push(
+            "Длинная",
+            &long,
+            "Лес",
+            Vec::new(),
+            GameTime::start(),
+            GameTime::start(),
+            9,
+        );
         let long_chapter = chronicle
             .chapters()
             .iter()

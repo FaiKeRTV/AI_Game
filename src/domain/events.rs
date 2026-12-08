@@ -2,10 +2,10 @@
 
 use uuid::Uuid;
 
+use super::combat::check::Grade;
 use super::combat::encounter::Outcome;
 use super::combat::scene::Range;
 use super::combat::tags::{Condition, DamageKind};
-use super::combat::check::Grade;
 use super::journal::{NpcStatus, QuestStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

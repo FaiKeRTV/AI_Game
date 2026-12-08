@@ -6,9 +6,9 @@
 
 use uuid::Uuid;
 
+use crate::domain::Chapter;
 use crate::domain::GameState;
 use crate::domain::journal::QuestStatus;
-use crate::domain::Chapter;
 
 pub const DEFAULT_BUDGET: usize = 6000;
 pub const RECENT_TURNS: usize = 6;

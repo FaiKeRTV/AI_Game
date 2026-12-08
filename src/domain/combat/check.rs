@@ -157,7 +157,11 @@ mod tests {
     #[test]
     fn total_modifier_is_clamped() {
         let mut spec = CheckSpec::new(Ability::Strength, 15);
-        spec.add(Modifier::new(-20, "невозможно", ModifierSource::СложностьЦели));
+        spec.add(Modifier::new(
+            -20,
+            "невозможно",
+            ModifierSource::СложностьЦели,
+        ));
         assert_eq!(spec.total_modifier(), -15);
 
         let mut spec = CheckSpec::new(Ability::Strength, 15);

@@ -188,10 +188,7 @@ impl RawPatch {
                     }
                     Some(PowerSpec {
                         name,
-                        damage_kind: power
-                            .damage_kind
-                            .as_deref()
-                            .and_then(damage_kind_from),
+                        damage_kind: power.damage_kind.as_deref().and_then(damage_kind_from),
                         description: power.description,
                     })
                 })
@@ -200,6 +197,7 @@ impl RawPatch {
             start_combat: self.start_combat,
             combat_proposal: self.combat_proposal,
             combat_auto: false,
+            combat_force_end: false,
         }
     }
 }
@@ -280,7 +278,9 @@ impl RawWorld {
 pub fn npc_status_from(value: &str) -> Option<NpcStatus> {
     match value.trim().to_lowercase().as_str() {
         "жив" | "живой" | "alive" | "living" => Some(NpcStatus::Жив),
-        "мёртв" | "мертв" | "убит" | "dead" | "killed" | "slain" => Some(NpcStatus::Мёртв),
+        "мёртв" | "мертв" | "убит" | "dead" | "killed" | "slain" => {
+            Some(NpcStatus::Мёртв)
+        }
         "пропал" | "исчез" | "missing" | "gone" | "vanished" => Some(NpcStatus::Пропал),
         _ => None,
     }
@@ -290,7 +290,9 @@ pub fn damage_kind_from(value: &str) -> Option<DamageKind> {
     match value.trim().to_lowercase().as_str() {
         "огонь" | "fire" | "flame" | "burn" => Some(DamageKind::Огонь),
         "холод" | "cold" | "ice" | "frost" => Some(DamageKind::Холод),
-        "электричество" | "молния" | "lightning" | "electric" => Some(DamageKind::Электричество),
+        "электричество" | "молния" | "lightning" | "electric" => {
+            Some(DamageKind::Электричество)
+        }
         "яд" | "poison" => Some(DamageKind::Яд),
         "свет" | "light" | "radiant" => Some(DamageKind::Свет),
         "тьма" | "dark" | "necrotic" => Some(DamageKind::Тьма),

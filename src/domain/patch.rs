@@ -198,6 +198,8 @@ pub struct StatePatch {
     pub combat_proposal: Option<ActionProposal>,
     /// Отыграть очередь врагов: движок сам делает их ходы.
     pub combat_auto: bool,
+    /// Принудительно завершить текущий бой исходом «прерван» (кнопка в панели боя).
+    pub combat_force_end: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -569,6 +571,17 @@ impl StatePatch {
             settle_encounter(state, encounter, &mut events);
         }
 
+        // Игрок сам закрывает бой: исход «прерван» без опыта и победителя.
+        if self.combat_force_end {
+            match state.take_encounter() {
+                None => rejects.push(PatchReject::Combat("бой не идёт".to_owned())),
+                Some(mut encounter) => {
+                    encounter.force_end(Outcome::Прерван);
+                    settle_encounter(state, encounter, &mut events);
+                }
+            }
+        }
+
         if rejects.is_empty() {
             Ok(AppliedPatch { events })
         } else {
@@ -607,6 +620,7 @@ fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Ve
                 Outcome::Победа => "Победа",
                 Outcome::Поражение => "Поражение",
                 Outcome::Бегство => "Бегство",
+                Outcome::Прерван => "Прерван",
             };
             state
                 .diary_mut()
@@ -706,11 +720,9 @@ fn build_encounter(state: &mut GameState, setup: &CombatSetup) -> Result<Encount
         .unwrap_or_else(|| SceneFacts::new(state.location()));
     let mut resources = AvailableResources::from_inventory(state.inventory());
     for power in state.powers().all() {
-        resources.powers.push(ResourcePower::new(
-            power.name(),
-            None,
-            power.damage_kind(),
-        ));
+        resources
+            .powers
+            .push(ResourcePower::new(power.name(), None, power.damage_kind()));
     }
 
     Encounter::new(scene, combatants, resources)
@@ -824,7 +836,11 @@ mod tests {
             .expect("намерение легально");
         }
 
-        assert!(state.encounter().is_some_and(|encounter| encounter.is_finished()));
+        assert!(
+            state
+                .encounter()
+                .is_some_and(|encounter| encounter.is_finished())
+        );
         assert!(
             state
                 .diary()
@@ -923,8 +939,11 @@ mod tests {
             .find(|combatant| combatant.side() == Side::Игрок)
             .expect("герой в бою")
             .id();
-        let proposal =
-            crate::rules::combat::parse::parse("применить ледяную иглу", player, state.encounter().expect("бой"));
+        let proposal = crate::rules::combat::parse::parse(
+            "применить ледяную иглу",
+            player,
+            state.encounter().expect("бой"),
+        );
 
         let rejects = StatePatch {
             combat_proposal: Some(proposal),
@@ -1089,6 +1108,54 @@ mod tests {
             encounter.is_finished() || current == Some(Side::Игрок),
             "после автобоя очередь возвращается игроку"
         );
+    }
+
+    #[test]
+    fn combat_force_end_closes_fight_as_aborted() {
+        let mut state = state();
+        StatePatch {
+            start_combat: Some(CombatSetup {
+                enemies: vec![EnemySpec {
+                    name: "Гоблин".to_owned(),
+                    hp: 30,
+                    ..EnemySpec::default()
+                }],
+                ..CombatSetup::default()
+            }),
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой начался");
+
+        let applied = StatePatch {
+            combat_force_end: true,
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect("бой прерван");
+
+        assert!(applied.events.iter().any(|event| matches!(
+            event,
+            SystemEvent::CombatEnded {
+                outcome: Outcome::Прерван,
+                ..
+            }
+        )));
+        let encounter = state.encounter().expect("завершённый бой остаётся для UI");
+        assert!(encounter.is_finished());
+        assert_eq!(encounter.outcome(), Some(Outcome::Прерван));
+
+        // Бой уже показан: пустой патч убирает его, а прерывать больше нечего.
+        StatePatch::default()
+            .apply(&mut state)
+            .expect("пустой патч убирает завершённый бой");
+        let rejects = StatePatch {
+            combat_force_end: true,
+            ..StatePatch::default()
+        }
+        .apply(&mut state)
+        .expect_err("боя нет");
+        assert!(matches!(rejects[0], PatchReject::Combat(_)));
     }
 
     #[test]

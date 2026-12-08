@@ -40,10 +40,7 @@ pub fn show(ctx: &egui::Context, state: &GameState, lang: Lang, book: &mut Spell
                                 Some(kind) => kind.label(),
                                 None => i18n::t(lang, Key::StatusNone),
                             };
-                            ui.weak(format!(
-                                "{}: {kind}",
-                                i18n::t(lang, Key::SpellbookDamage)
-                            ));
+                            ui.weak(format!("{}: {kind}", i18n::t(lang, Key::SpellbookDamage)));
                         });
                         if !power.description().is_empty() {
                             ui.label(power.description());

@@ -318,11 +318,7 @@ impl Journal {
     }
 
     /// Меняет статус NPC: смерть и исчезновение фиксируются движком.
-    pub fn set_npc_status(
-        &mut self,
-        name: &str,
-        status: NpcStatus,
-    ) -> Result<(), JournalError> {
+    pub fn set_npc_status(&mut self, name: &str, status: NpcStatus) -> Result<(), JournalError> {
         let needle = normalize(name);
         let npc = self
             .npcs

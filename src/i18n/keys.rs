@@ -80,6 +80,9 @@ pub enum Key {
     CombatNoEncounter,
     CombatHint,
     CombatEnemies,
+    CombatForceEnd,
+    CombatForceEndConfirm,
+    CombatAborted,
     // События боя.
     EventAttack,
     EventHit,
@@ -179,7 +182,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 161] = [
+    pub const ALL: [Key; 164] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -251,6 +254,9 @@ impl Key {
         Key::CombatNoEncounter,
         Key::CombatHint,
         Key::CombatEnemies,
+        Key::CombatForceEnd,
+        Key::CombatForceEndConfirm,
+        Key::CombatAborted,
         Key::EventAttack,
         Key::EventHit,
         Key::EventMiss,

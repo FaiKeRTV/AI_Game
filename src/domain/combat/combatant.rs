@@ -75,12 +75,7 @@ impl Combatant {
     }
 
     /// Герой входит в бой с текущим здоровьем и своими характеристиками.
-    pub fn from_character(
-        id: Uuid,
-        character: &Character,
-        damage: Dice,
-        range: Range,
-    ) -> Self {
+    pub fn from_character(id: Uuid, character: &Character, damage: Dice, range: Range) -> Self {
         let abilities = [
             character.score(Ability::Strength),
             character.score(Ability::Dexterity),
@@ -227,10 +222,7 @@ impl Combatant {
     }
 
     pub fn resistance_malus(&self, kind: DamageKind) -> i8 {
-        self.tags
-            .iter()
-            .map(|tag| tag.resistance_malus(kind))
-            .sum()
+        self.tags.iter().map(|tag| tag.resistance_malus(kind)).sum()
     }
 
     pub fn immune_to(&self, kind: DamageKind) -> bool {
