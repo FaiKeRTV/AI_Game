@@ -64,6 +64,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
     }
 
     ui.separator();
+    // Снаряжение в сумке: счётчик ячеек относится ровно к этому списку.
     ui.label(format!(
         "{}: {} / {}",
         i18n::t(lang, Key::BagTitle),
@@ -72,10 +73,10 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
     ));
 
     egui::ScrollArea::vertical()
-        .max_height(170.0)
+        .max_height(140.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            if inventory.bag_equipment().is_empty() && inventory.items().is_empty() {
+            if inventory.bag_equipment().is_empty() {
                 ui.weak(i18n::t(lang, Key::BagEmpty));
             }
             for item in inventory.bag_equipment() {
@@ -88,6 +89,17 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                 if ui.button(label).clicked() {
                     action = Some(InventoryAction::Equip(item.name().to_owned()));
                 }
+            }
+        });
+
+    // Обычные предметы: отдельный раздел, чтобы не смешиваться с ячейками.
+    ui.label(i18n::t(lang, Key::BagItems));
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            if inventory.items().is_empty() {
+                ui.weak(i18n::t(lang, Key::StatusNone));
             }
             for item in inventory.items() {
                 ui.label(format!(

@@ -64,8 +64,10 @@ impl GameState {
         state
     }
 
-    /// Пересчитывает бонусы характеристик от надетого снаряжения.
+    /// Пересчитывает бонусы характеристик от надетого снаряжения
+    /// и убирает обычные предметы, дублирующие снаряжение по имени.
     pub fn recompute_equipment(&mut self) {
+        self.inventory.purge_equipment_duplicates();
         let bonus = self.inventory.equipment_bonuses();
         self.character.set_equipment_bonus(bonus);
     }

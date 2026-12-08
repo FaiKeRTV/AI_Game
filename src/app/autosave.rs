@@ -34,7 +34,11 @@ impl Autosave {
 
     /// Возвращает `None`, если слота нет или он несовместим: игра начнётся заново.
     pub fn load(&self) -> Option<GameState> {
-        self.repo.load(self.slot).ok()
+        let mut state = self.repo.load(self.slot).ok()?;
+        // Пересчёт и очистка дубликатов: старые сейвы могли накопить
+        // обычные предметы с именем надетого снаряжения.
+        state.recompute_equipment();
+        Some(state)
     }
 }
 

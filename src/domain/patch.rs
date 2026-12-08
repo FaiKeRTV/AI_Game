@@ -346,6 +346,21 @@ impl StatePatch {
         }
 
         for item in self.add_items {
+            // Обычный предмет с именем уже надетого или лежащего снаряжения
+            // нельзя надеть — не плодим бесполезные дубликаты.
+            let duplicate = state
+                .inventory()
+                .equipment()
+                .iter()
+                .any(|equipped| equipped.name() == item.name)
+                || state
+                    .inventory()
+                    .bag_equipment()
+                    .iter()
+                    .any(|equipped| equipped.name() == item.name);
+            if duplicate {
+                continue;
+            }
             match state
                 .inventory_mut()
                 .add(item.name.clone(), item.qty, item.weight)

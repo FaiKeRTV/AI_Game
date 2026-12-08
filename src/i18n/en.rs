@@ -190,6 +190,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::EquipmentTotal => "Equipment bonuses",
         Key::BagTitle => "Bag",
         Key::BagEmpty => "The bag is empty.",
+        Key::BagItems => "Items",
         Key::EquipAction => "Equip",
         Key::UnequipAction => "Unequip",
         Key::UnspentPoints => "Unspent ability points",

@@ -123,6 +123,20 @@ impl Inventory {
         self.equipment.bonuses()
     }
 
+    /// Убирает обычные предметы, чьё имя совпадает с надетым или лежащим
+    /// снаряжением: такие копии бесполезны (их нельзя надеть) и путают игрока.
+    pub fn purge_equipment_duplicates(&mut self) {
+        let names: Vec<String> = self
+            .equipment
+            .iter()
+            .map(|item| item.name().to_owned())
+            .chain(self.bag_equipment.iter().map(|item| item.name().to_owned()))
+            .collect();
+        if !names.is_empty() {
+            self.items.retain(|item| !names.contains(&item.name));
+        }
+    }
+
     pub fn carried_weight(&self) -> f32 {
         self.items.iter().map(Item::total_weight).sum()
     }
@@ -397,6 +411,21 @@ mod tests {
             inventory.add_equipment(sword("Второй")),
             Err(InventoryError::BagFull { .. })
         ));
+    }
+
+    #[test]
+    fn plain_item_duplicating_equipment_is_purged() {
+        let mut inventory = Inventory::new(10.0);
+        inventory.add_equipment(sword("Клинок")).expect("сумка");
+        inventory.equip("Клинок", Class::Warrior).expect("надет");
+        inventory.add("Клинок", 1, 0.5).expect("обычный предмет добавлен");
+        assert_eq!(inventory.items().len(), 1);
+
+        inventory.purge_equipment_duplicates();
+        assert!(
+            inventory.items().is_empty(),
+            "обычный предмет с именем надетого снаряжения убирается"
+        );
     }
 
     #[test]
