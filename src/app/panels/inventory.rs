@@ -75,6 +75,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
     ));
 
     egui::ScrollArea::vertical()
+        .id_salt("bag_equipment_scroll")
         .max_height(140.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
@@ -99,6 +100,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
     // Обычные предметы: отдельный раздел, чтобы не смешиваться с ячейками.
     ui.label(i18n::t(lang, Key::BagItems));
     egui::ScrollArea::vertical()
+        .id_salt("bag_items_scroll")
         .max_height(120.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
