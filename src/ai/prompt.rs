@@ -29,7 +29,7 @@ memory_add или start_combat. Не оставляй обещаний «на п
     "xp_delta": 0,
     "time_advance_minutes": 0,
     "location": "необязательно",
-    "add_items": [{"name": "Ключ", "qty": 1, "weight": 0.1}],
+    "add_items": [{"name": "Ключ", "qty": 1, "weight": 0.1, "description": "Ржавый ключ от подвала."}],
     "remove_items": [{"name": "Хлеб", "qty": 1}],
     "add_npcs": [{"name": "Марта", "role": "трактирщица", "attitude": "friendly"}],
     "npc_update": [{"name": "Игнатиус", "status": "dead"}],
@@ -56,6 +56,8 @@ memory_add или start_combat. Не оставляй обещаний «на п
   missing); без этой записи NPC считается живым;
 - если в тексте названа плата, награда или потеря — в этом же ответе верни
   gold_delta, add_items или remove_items;
+- у каждого предмета в add_items указывай короткое description (одна фраза) —
+  оно показывается игроку во всплывающей подсказке;
 - если находка или событие закрывает подцель — верни quests_update в этом же ответе;
 - новую силу герой получает только через learn_power: без записи он её не знает
   и не может применить; damage_kind — fire, cold, lightning, poison, radiant,
@@ -83,7 +85,7 @@ const WORLD_TEMPLATE: &str = r#"Ты создаёшь НОВЫЙ МИР для �
   "max_hp": 45,
   "ac": 15,
   "gold": 12,
-  "items": [{"name": "Дорожный плащ", "qty": 1, "weight": 1.0}],
+  "items": [{"name": "Дорожный плащ", "qty": 1, "weight": 1.0, "description": "Тёплый плащ путника."}],
   "npcs": [{"name": "Дорн", "role": "трактирщик", "attitude": "neutral"}],
   "quests": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать таверну", "target": 3}]}],
   "facts": [{"key": "начало", "statement": "Кампания началась", "importance": 3}]

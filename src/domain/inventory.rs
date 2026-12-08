@@ -12,6 +12,8 @@ pub struct Item {
     name: String,
     qty: u32,
     weight: f32,
+    #[serde(default)]
+    description: String,
 }
 
 impl Item {
@@ -25,6 +27,10 @@ impl Item {
 
     pub fn weight(&self) -> f32 {
         self.weight
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     fn total_weight(&self) -> f32 {
@@ -171,7 +177,19 @@ impl Inventory {
         qty: u32,
         weight: f32,
     ) -> Result<(), InventoryError> {
+        self.add_detailed(name, qty, weight, "")
+    }
+
+    /// Добавляет обычный предмет вместе с коротким описанием (лут от Мастера).
+    pub fn add_detailed(
+        &mut self,
+        name: impl Into<String>,
+        qty: u32,
+        weight: f32,
+        description: impl Into<String>,
+    ) -> Result<(), InventoryError> {
         let name = name.into();
+        let description = description.into();
         if name.trim().is_empty() || qty == 0 || weight < 0.0 {
             return Err(InventoryError::InvalidItem);
         }
@@ -185,8 +203,18 @@ impl Inventory {
         }
 
         match self.items.iter_mut().find(|item| item.name == name) {
-            Some(item) => item.qty = item.qty.saturating_add(qty),
-            None => self.items.push(Item { name, qty, weight }),
+            Some(item) => {
+                item.qty = item.qty.saturating_add(qty);
+                if item.description.is_empty() && !description.is_empty() {
+                    item.description = description;
+                }
+            }
+            None => self.items.push(Item {
+                name,
+                qty,
+                weight,
+                description,
+            }),
         }
         Ok(())
     }

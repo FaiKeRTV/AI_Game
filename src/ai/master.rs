@@ -139,6 +139,7 @@ impl GameMaster for FakeMaster {
                 name: "Дорожный плащ".to_owned(),
                 qty: 1,
                 weight: 1.0,
+                description: "Тёплый плащ путника.".to_owned(),
             }],
             npcs: vec![
                 NpcSpec {

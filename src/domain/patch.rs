@@ -27,6 +27,9 @@ pub struct ItemSpec {
     pub qty: u32,
     #[serde(default)]
     pub weight: f32,
+    /// Короткое описание предмета для всплывающей подсказки.
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -364,7 +367,7 @@ impl StatePatch {
 
             // Лут, похожий на снаряжение (сапоги, меч, щит…), делаем надеваемым.
             if let Some(slot) = slot_from_name(&item.name) {
-                match EquipItem::plain(item.name.clone(), slot) {
+                match EquipItem::plain_with(item.name.clone(), slot, item.description.clone()) {
                     Ok(equipment) => {
                         let mut added = 0u32;
                         for _ in 0..item.qty.max(1) {
@@ -391,10 +394,12 @@ impl StatePatch {
                 continue;
             }
 
-            match state
-                .inventory_mut()
-                .add(item.name.clone(), item.qty, item.weight)
-            {
+            match state.inventory_mut().add_detailed(
+                item.name.clone(),
+                item.qty,
+                item.weight,
+                item.description.clone(),
+            ) {
                 Ok(()) => events.push(SystemEvent::ItemAdded {
                     name: item.name,
                     qty: item.qty,
@@ -896,6 +901,7 @@ mod tests {
                 name: "Прочные сапоги".to_owned(),
                 qty: 1,
                 weight: 2.0,
+                description: String::new(),
             }],
             ..StatePatch::default()
         }

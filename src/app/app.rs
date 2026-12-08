@@ -1125,6 +1125,7 @@ mod tests {
                     name: "Прочные сапоги".to_owned(),
                     qty: 1,
                     weight: 2.0,
+                    description: String::new(),
                 }],
                 ..StatePatch::default()
             })

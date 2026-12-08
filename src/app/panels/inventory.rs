@@ -194,10 +194,20 @@ fn equip_tooltip(lang: Lang, item: &EquipItem) -> String {
 
 /// Краткое описание обычного предмета для всплывающей подсказки.
 fn plain_tooltip(lang: Lang, item: &Item) -> String {
-    format!(
-        "{} · {}: {:.1}",
-        i18n::t(lang, Key::ItemCommon),
-        i18n::t(lang, Key::StatusWeight),
-        item.weight() * item.qty() as f32
-    )
+    let weight = item.weight() * item.qty() as f32;
+    if item.description().is_empty() {
+        format!(
+            "{} · {}: {:.1}",
+            i18n::t(lang, Key::ItemCommon),
+            i18n::t(lang, Key::StatusWeight),
+            weight
+        )
+    } else {
+        format!(
+            "{}\n{}: {:.1}",
+            item.description(),
+            i18n::t(lang, Key::StatusWeight),
+            weight
+        )
+    }
 }

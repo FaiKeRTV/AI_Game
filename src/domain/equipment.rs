@@ -237,6 +237,24 @@ impl EquipItem {
         Self::new(name, slot, Rarity::Common, false, Vec::new(), "", "", Vec::new())
     }
 
+    /// Простая вещь с описанием (для лута от Мастера).
+    pub fn plain_with(
+        name: impl Into<String>,
+        slot: Slot,
+        description: impl Into<String>,
+    ) -> Result<Self, EquipmentError> {
+        Self::new(
+            name,
+            slot,
+            Rarity::Common,
+            false,
+            Vec::new(),
+            description,
+            "",
+            Vec::new(),
+        )
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

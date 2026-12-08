@@ -84,6 +84,7 @@ fn scripted_patch(step: u64, roll: u8) -> StatePatch {
                 name: "Хлеб".to_owned(),
                 qty: 2,
                 weight: 0.5,
+                description: "Свежая краюха.".to_owned(),
             }],
             ..StatePatch::default()
         },
