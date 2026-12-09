@@ -400,6 +400,7 @@ mod tests {
             "",
             "",
             Vec::new(),
+            0.0,
         )
         .expect("меч валиден")
     }
@@ -530,6 +531,7 @@ mod tests {
             "",
             "",
             vec![Class::Mage],
+            0.0,
         )
         .expect("фокус");
         inventory.add_equipment(focus).expect("сумка");

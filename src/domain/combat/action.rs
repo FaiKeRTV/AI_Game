@@ -301,6 +301,8 @@ pub enum IntentReject {
     НетРесурса { what: String },
     #[error("ресурс исчерпан: {what}")]
     РесурсИсчерпан { what: String },
+    #[error("не хватает маны: нужно {cost}")]
+    НехватаетМаны { cost: u16 },
     #[error("действие невозможно: {why}")]
     НевозможноСостояние { why: String },
 }

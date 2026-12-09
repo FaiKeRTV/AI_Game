@@ -9,7 +9,7 @@ use crate::domain::events::CombatEvent;
 use crate::rules::Rng;
 use crate::rules::combat::{enemy, modifiers, resolve, validate};
 
-use super::action::{ActionKind, ActionProposal, IntentReject};
+use super::action::{ActionKind, ActionProposal, IntentReject, ResourceRef};
 use super::check::ActionResult;
 use super::combatant::{Combatant, Side};
 use super::resources::AvailableResources;
@@ -216,6 +216,30 @@ impl Encounter {
             }
             self.log.extend(events.iter().cloned());
             return Ok(events);
+        }
+
+        let actor_index = self
+            .index(actor_id)
+            .ok_or(IntentReject::НеизвестныйУчастник)?;
+        let target_index = proposal.target.and_then(|id| self.index(id));
+
+        // Проверка маны для применения силы
+        if proposal.kind == ActionKind::ПрименитьСилу {
+            if let Some(resource) = &proposal.resource {
+                if let ResourceRef::Заклинание { name: power_name } = resource {
+                    if let Some(power) = self.resources.find_power(power_name) {
+                        let cost = power.mana_cost();
+                        if cost > 0 {
+                            // Проверяем ману у игрока (только для игрока)
+                            if let Some(actor) = self.combatant_mut(actor_id) {
+                                if !actor.spend_mp(cost) {
+                                    return Err(IntentReject::НехватаетМаны { cost });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         let actor_index = self

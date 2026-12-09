@@ -148,6 +148,7 @@ fn common(name: &str, slot: Slot, ability: Ability, description: &str) -> EquipI
         description,
         "",
         Vec::new(),
+        0.0,
     )
     .expect("обычная вещь с +1 всегда валидна")
 }
@@ -162,6 +163,7 @@ fn focused(name: &str, slot: Slot, ability: Ability, description: &str) -> Equip
         description,
         "",
         vec![Class::Mage, Class::Priest],
+        0.0,
     )
     .expect("магический фокус с +1 валиден")
 }

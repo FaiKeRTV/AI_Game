@@ -184,7 +184,7 @@ pub enum EquipmentError {
     },
 }
 
-/// Носимая вещь: тип, редкость, уникальность и модификаторы характеристик.
+/// Носимая вещь: тип, редкость, уникальность, вес и модификаторы характеристик.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EquipItem {
     name: String,
@@ -201,6 +201,9 @@ pub struct EquipItem {
     /// Классы, которым доступна вещь; пусто — доступна всем.
     #[serde(default)]
     restricted_to: Vec<Class>,
+    /// Вес предмета (учитывается для общего веса персонажа, но не для грузоподъёмности сумки).
+    #[serde(default)]
+    weight: f32,
 }
 
 impl EquipItem {
@@ -214,6 +217,7 @@ impl EquipItem {
         description: impl Into<String>,
         history: impl Into<String>,
         restricted_to: Vec<Class>,
+        weight: f32,
     ) -> Result<Self, EquipmentError> {
         let name = name.into();
         if name.trim().is_empty() {
@@ -229,12 +233,13 @@ impl EquipItem {
             description: description.into(),
             history: history.into(),
             restricted_to,
+            weight,
         })
     }
 
     /// Простая вещь без модификаторов (обычная редкость).
     pub fn plain(name: impl Into<String>, slot: Slot) -> Result<Self, EquipmentError> {
-        Self::new(name, slot, Rarity::Common, false, Vec::new(), "", "", Vec::new())
+        Self::new(name, slot, Rarity::Common, false, Vec::new(), "", "", Vec::new(), 0.0)
     }
 
     /// Простая вещь с описанием (для лута от Мастера).
@@ -252,6 +257,27 @@ impl EquipItem {
             description,
             "",
             Vec::new(),
+            0.0,
+        )
+    }
+
+    /// Простая вещь с описанием и весом.
+    pub fn plain_with_weight(
+        name: impl Into<String>,
+        slot: Slot,
+        description: impl Into<String>,
+        weight: f32,
+    ) -> Result<Self, EquipmentError> {
+        Self::new(
+            name,
+            slot,
+            Rarity::Common,
+            false,
+            Vec::new(),
+            description,
+            "",
+            Vec::new(),
+            weight,
         )
     }
 
@@ -285,6 +311,11 @@ impl EquipItem {
 
     pub fn restricted_to(&self) -> &[Class] {
         &self.restricted_to
+    }
+
+    /// Вес предмета.
+    pub fn weight(&self) -> f32 {
+        self.weight
     }
 
     /// Может ли класс использовать вещь.
@@ -499,6 +530,7 @@ mod tests {
             "",
             "",
             Vec::new(),
+            0.0,
         )
         .expect("кольцо валидно")
     }
@@ -520,6 +552,7 @@ mod tests {
             "",
             "",
             Vec::new(),
+            0.0,
         );
         assert!(matches!(
             item,
@@ -538,6 +571,7 @@ mod tests {
             "",
             "",
             Vec::new(),
+            0.0,
         );
         assert_eq!(no_flaw, Err(EquipmentError::UniqueNeedsFlaw));
 
@@ -553,6 +587,7 @@ mod tests {
             "",
             "",
             Vec::new(),
+            0.0,
         );
         assert!(seal.is_ok());
     }
@@ -589,6 +624,7 @@ mod tests {
             "",
             "",
             vec![Class::Mage],
+            0.0,
         )
         .expect("фокус валиден");
         assert!(focus.usable_by(Class::Mage));

@@ -30,6 +30,7 @@ pub fn tr(key: Key) -> &'static str {
         Key::StatusLevel => "Уровень",
         Key::StatusAc => "AC",
         Key::StatusXp => "Опыт",
+        Key::StatusMp => "Мана",
         Key::StatusWeight => "Вес",
         Key::StatusNone => "нет",
         Key::AbilityStrength => "СИЛ",

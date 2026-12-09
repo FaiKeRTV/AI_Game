@@ -38,9 +38,12 @@ use crate::i18n::{self, Key, Lang};
 use crate::persistence::AppPaths;
 use crate::rules::checks;
 use crate::rules::codex_match::MatchOptions;
+use crate::rules::estimate_action_time;
 
-/// Сколько игрового времени стоит один ход.
-const TURN_MINUTES: u64 = 10;
+/// Минимальное время за ход (для мгновенных действий).
+const MIN_TURN_MINUTES: u64 = 0;
+/// Максимальное время за ход без подтверждения ИИ.
+const MAX_AUTO_TURN_MINUTES: u64 = 120;
 /// Сколько последних ходов держать в контексте.
 const RECENT_LIMIT: usize = 12;
 /// Сколько ходов игрока поднимать в повествование при запуске.
@@ -74,6 +77,8 @@ pub struct AiGameApp {
     awaiting_outcome: bool,
     /// Итоги проверок хода `(успех, описание)` — для повтора, если запрос сорвётся.
     pending_checks: Vec<(bool, String)>,
+    /// Оцененное время текущего хода (фолбэк, если ИИ не вернёт time_advance_minutes).
+    pending_time_minutes: u64,
 }
 
 impl AiGameApp {
@@ -152,6 +157,7 @@ impl AiGameApp {
             pending_fact_ids: Vec::new(),
             awaiting_outcome: false,
             pending_checks: Vec::new(),
+            pending_time_minutes: 0,
         }
     }
 
@@ -291,8 +297,27 @@ impl AiGameApp {
         self.input.focus();
 
         if let Some(patch) = reply.patch {
-            self.apply_patch(patch);
+            // Если ИИ вернул time_advance_minutes > 0, используем его; иначе фолбэк.
+            let ai_time = patch.time_advance_minutes.unwrap_or(0);
+            let final_time = if ai_time > 0 { ai_time } else { self.pending_time_minutes };
+            if final_time > 0 {
+                self.apply_patch(StatePatch {
+                    time_advance_minutes: Some(final_time),
+                    ..StatePatch::default()
+                });
+            }
+            // Применяем остальной патч без времени (уже учли)
+            let mut patch_without_time = patch;
+            patch_without_time.time_advance_minutes = None;
+            self.apply_patch(patch_without_time);
+        } else if self.pending_time_minutes > 0 {
+            // ИИ не вернул патч вообще — применяем фолбэк
+            self.apply_patch(StatePatch {
+                time_advance_minutes: Some(self.pending_time_minutes),
+                ..StatePatch::default()
+            });
         }
+        self.pending_time_minutes = 0;
 
         let mut checks = Vec::new();
         if !follow_up {
@@ -479,10 +504,11 @@ impl AiGameApp {
         self.suggestions.clear();
         self.push_recent(action.clone());
 
-        self.apply_patch(StatePatch {
-            time_advance_minutes: Some(TURN_MINUTES),
-            ..StatePatch::default()
-        });
+        // Оцениваем время действия на основе текста (фолбэк, если ИИ не вернёт своё)
+        let in_combat = self.state.encounter().is_some();
+        let estimated_minutes = estimate_action_time(&action, self.state.character(), in_combat);
+        let clamped_minutes = estimated_minutes.clamp(MIN_TURN_MINUTES, MAX_AUTO_TURN_MINUTES);
+        self.pending_time_minutes = clamped_minutes;
 
         let built = build_context(
             &self.state,
@@ -1357,6 +1383,7 @@ mod tests {
             pending_fact_ids: Vec::new(),
             awaiting_outcome: false,
             pending_checks: Vec::new(),
+            pending_time_minutes: 0,
         }
     }
 

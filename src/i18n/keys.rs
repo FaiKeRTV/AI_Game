@@ -34,6 +34,7 @@ pub enum Key {
     StatusLevel,
     StatusAc,
     StatusXp,
+    StatusMp,
     StatusWeight,
     StatusNone,
     AbilityStrength,
@@ -211,7 +212,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 192] = [
+    pub const ALL: [Key; 193] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -240,6 +241,7 @@ impl Key {
         Key::StatusLevel,
         Key::StatusAc,
         Key::StatusXp,
+        Key::StatusMp,
         Key::StatusWeight,
         Key::StatusNone,
         Key::AbilityStrength,

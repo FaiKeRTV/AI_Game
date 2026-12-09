@@ -38,6 +38,9 @@ pub struct ResourcePower {
     pub name: String,
     pub damage: Option<Dice>,
     pub damage_kind: Option<DamageKind>,
+    /// Стоимость в мане для использования.
+    #[serde(default)]
+    pub mana_cost: u16,
 }
 
 impl ResourcePower {
@@ -50,7 +53,17 @@ impl ResourcePower {
             name: name.into(),
             damage,
             damage_kind,
+            mana_cost: 0,
         }
+    }
+
+    pub fn with_mana_cost(mut self, mana_cost: u16) -> Self {
+        self.mana_cost = mana_cost;
+        self
+    }
+
+    pub fn mana_cost(&self) -> u16 {
+        self.mana_cost
     }
 }
 
@@ -67,12 +80,25 @@ impl AvailableResources {
     }
 
     /// Снимок инвентаря: каждый предмет становится доступным ресурсом.
+    /// Включает: предметы в сумке, экипировку в сумке и надетую экипировку.
     pub fn from_inventory(inventory: &Inventory) -> Self {
-        let items = inventory
-            .items()
-            .iter()
-            .map(|item| ResourceItem::new(item.name(), item.qty()))
-            .collect();
+        let mut items = Vec::new();
+
+        // Обычные предметы в сумке
+        for item in inventory.items() {
+            items.push(ResourceItem::new(item.name(), item.qty()));
+        }
+
+        // Экипировка в сумке (не надетная, но доступная для надевания)
+        for equip in inventory.bag_equipment() {
+            items.push(ResourceItem::new(equip.name(), 1));
+        }
+
+        // Надетная экипировка
+        for equip in inventory.equipment().iter() {
+            items.push(ResourceItem::new(equip.name(), 1));
+        }
+
         Self {
             items,
             powers: Vec::new(),

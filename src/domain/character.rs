@@ -77,6 +77,9 @@ pub struct Character {
     hp: u16,
     max_hp: u16,
     ac: u8,
+    /// Мана (магическая энергия).
+    mp: u16,
+    max_mp: u16,
     /// Базовые характеристики: старт с нуля, рост от прокачки.
     #[serde(default)]
     base: [u8; 6],
@@ -91,8 +94,59 @@ pub struct Character {
     bio: String,
 }
 
-const XP_PER_LEVEL: u32 = 100;
-const MAX_LEVEL: u8 = 20;
+// Таблица накопленного XP для каждого уровня (1..=20).
+// Индекс = уровень - 1. Значение = всего XP нужно для этого уровня.
+const XP_TABLE: [u32; 20] = [
+    0,       // 1
+    300,     // 2
+    900,     // 3
+    2700,    // 4
+    6500,    // 5
+    14000,   // 6
+    23000,   // 7
+    34000,   // 8
+    48000,   // 9
+    64000,   // 10
+    85000,   // 11
+    100000,  // 12
+    120000,  // 13
+    140000,  // 14
+    165000,  // 15
+    195000,  // 16
+    225000,  // 17
+    265000,  // 18
+    320000,  // 19
+    385000,  // 20
+];
+
+/// Возвращает общий XP, необходимый для достижения `level` (1+).
+/// Для уровней 1..=20 — таблица. Для 21+ — формула роста.
+pub fn xp_for_level(level: u8) -> u32 {
+    if level == 0 {
+        return 0;
+    }
+    if level <= 20 {
+        return XP_TABLE[(level - 1) as usize];
+    }
+    // Уровни 21+: прирост растёт линейно от последнего известного (65000 за 20→21).
+    // increment(L) = 65000 + (L - 20) * 15000
+    let mut total = XP_TABLE[19]; // XP для 20 уровня
+    for l in 21..=level {
+        let inc = 65000 + (l - 20) as u32 * 15000;
+        total = total.saturating_add(inc);
+    }
+    total
+}
+
+/// XP, необходимый для перехода с `level` на `level + 1`.
+pub fn xp_for_next_level(level: u8) -> u32 {
+    xp_for_level(level + 1).saturating_sub(xp_for_level(level))
+}
+
+/// Базовая мана за уровень интеллекта.
+pub const BASE_MP_PER_INT: u16 = 5;
+/// Мана за уровень.
+pub const MP_PER_LEVEL: u16 = 3;
 
 impl Character {
     /// Создаёт героя выбранного класса: все характеристики равны 0.
@@ -105,7 +159,12 @@ impl Character {
         Self::with_base(name, class, [0; 6], max_hp, ac)
     }
 
-    /// Создаёт героя с явными базовыми характеристиками (для тестов и контента).
+    /// Базовая мана за уровень интеллекта.
+pub const BASE_MP_PER_INT: u16 = 5;
+/// Мана за уровень.
+pub const MP_PER_LEVEL: u16 = 3;
+
+/// Создаёт героя с явными базовыми характеристиками (для тестов и контента).
     pub fn with_base(
         name: impl Into<String>,
         class: Class,
@@ -129,6 +188,9 @@ impl Character {
             return Err(CharacterError::ZeroArmor);
         }
 
+        let intelligence = base[Ability::Intelligence.index()];
+        let max_mp = (BASE_MP_PER_INT * intelligence as u16) + MP_PER_LEVEL;
+
         Ok(Self {
             name,
             class,
@@ -136,6 +198,8 @@ impl Character {
             xp: 0,
             hp: max_hp,
             max_hp,
+            mp: max_mp,
+            max_mp,
             ac,
             base,
             equipment_bonus: [0; 6],
@@ -240,6 +304,9 @@ impl Character {
         }
         self.base[index] += 1;
         self.unspent_points -= 1;
+        if ability == Ability::Intelligence {
+            self.recalc_max_mp();
+        }
         Ok(())
     }
 
@@ -263,18 +330,67 @@ impl Character {
         healed
     }
 
+    /// Текущая мана.
+    pub fn mp(&self) -> u16 {
+        self.mp
+    }
+
+    /// Максимальная мана.
+    pub fn max_mp(&self) -> u16 {
+        self.max_mp
+    }
+
+    /// Пытается потратить ману. Возвращает true, если удалось.
+    pub fn spend_mp(&mut self, cost: u16) -> bool {
+        if self.mp >= cost {
+            self.mp -= cost;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Восстанавливает ману (не выше максимума).
+    pub fn restore_mp(&mut self, amount: u16) -> u16 {
+        let missing = self.max_mp - self.mp;
+        let restored = amount.min(missing);
+        self.mp += restored;
+        restored
+    }
+
+    /// Полностью восстанавливает ману.
+    pub fn restore_full_mp(&mut self) {
+        self.mp = self.max_mp;
+    }
+
+    /// Пересчитывает максимальную ману на основе интеллекта и уровня.
+    /// Вызывается при повышении уровня или изменении интеллекта.
+    fn recalc_max_mp(&mut self) {
+        let intelligence = self.score(Ability::Intelligence);
+        let new_max = (BASE_MP_PER_INT * intelligence as u16) + (MP_PER_LEVEL * self.level as u16);
+        let ratio = if self.max_mp > 0 {
+            self.mp as f32 / self.max_mp as f32
+        } else {
+            1.0
+        };
+        self.max_mp = new_max;
+        self.mp = (new_max as f32 * ratio).round() as u16;
+    }
+
     /// Начисляет опыт; возвращает новый уровень, если он вырос.
     ///
-    /// За каждый уровень: +1 очко характеристик и прирост максимума HP по классу.
+    /// За каждый уровень: +1 очко характеристик, прирост максимума HP по классу и пересчёт маны.
+    /// Максимальный уровень не ограничен.
     pub fn gain_xp(&mut self, amount: u32) -> Option<u8> {
         self.xp = self.xp.saturating_add(amount);
         let mut leveled = false;
-        while self.level < MAX_LEVEL && self.xp >= u32::from(self.level) * XP_PER_LEVEL {
+        while self.xp >= xp_for_next_level(self.level) {
             self.level += 1;
             self.unspent_points = self.unspent_points.saturating_add(1);
             self.max_hp = self
                 .max_hp
                 .saturating_add(u16::from(self.class.hp_per_level()));
+            self.recalc_max_mp();
             leveled = true;
         }
         leveled.then_some(self.level)
@@ -347,13 +463,39 @@ mod tests {
     #[test]
     fn xp_levels_up_and_grants_points() {
         let mut hero = hero();
-        assert_eq!(hero.gain_xp(99), None);
+        // Уровень 1 -> 2: нужно 300 XP
+        assert_eq!(hero.gain_xp(299), None);
         assert_eq!(hero.level(), 1);
         assert_eq!(hero.gain_xp(1), Some(2));
         assert_eq!(hero.level(), 2);
         assert_eq!(hero.unspent_points(), 1);
         assert_eq!(hero.max_hp(), 45 + u16::from(Class::Warrior.hp_per_level()));
-        assert_eq!(hero.gain_xp(500), Some(7));
+        
+        // Уровень 2 -> 3: нужно 600 XP (всего 900)
+        // Сейчас 300 XP, даём 600 -> всего 900 = уровень 3
+        assert_eq!(hero.gain_xp(600), Some(3));
+        assert_eq!(hero.level(), 3);
+        assert_eq!(hero.unspent_points(), 2);
+    }
+
+    #[test]
+    fn xp_table_matches_spec() {
+        // Проверяем таблицу XP из спецификации
+        assert_eq!(xp_for_level(1), 0);
+        assert_eq!(xp_for_level(2), 300);
+        assert_eq!(xp_for_level(3), 900);
+        assert_eq!(xp_for_level(4), 2700);
+        assert_eq!(xp_for_level(5), 6500);
+        assert_eq!(xp_for_level(10), 64000);
+        assert_eq!(xp_for_level(20), 385000);
+    }
+
+    #[test]
+    fn xp_grows_beyond_level_20() {
+        // Уровень 21: прирост = 65000 + 1*15000 = 80000, всего = 385000 + 80000 = 465000
+        assert_eq!(xp_for_level(21), 465000);
+        // Уровень 22: прирост = 65000 + 2*15000 = 95000, всего = 465000 + 95000 = 560000
+        assert_eq!(xp_for_level(22), 560000);
     }
 
     #[test]
@@ -375,7 +517,8 @@ mod tests {
             hero.allocate_point(Ability::Strength),
             Err(CharacterError::NoPoints)
         );
-        hero.gain_xp(100);
+        // Уровень 1 -> 2: нужно 300 XP
+        hero.gain_xp(300);
         assert_eq!(hero.unspent_points(), 1);
         hero.allocate_point(Ability::Strength).expect("очко есть");
         assert_eq!(hero.base_score(Ability::Strength), 15);

@@ -126,6 +126,7 @@ pub fn demo_state() -> GameState {
             name: "Ледяная игла".to_owned(),
             damage_kind: Some(DamageKind::Холод),
             description: "Ледяной снаряд пробивает броню и сковывает движение.".to_owned(),
+            mana_cost: 5,
         }],
         start_combat: Some(CombatSetup {
             enemies: vec![

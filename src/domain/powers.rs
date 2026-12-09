@@ -23,6 +23,9 @@ pub struct Power {
     damage_kind: Option<DamageKind>,
     #[serde(default)]
     description: String,
+    /// Стоимость в мане для использования.
+    #[serde(default)]
+    mana_cost: u16,
 }
 
 impl Power {
@@ -36,6 +39,10 @@ impl Power {
 
     pub fn description(&self) -> &str {
         &self.description
+    }
+
+    pub fn mana_cost(&self) -> u16 {
+        self.mana_cost
     }
 }
 
@@ -71,13 +78,14 @@ impl Powers {
         self.find_exact(name).is_some()
     }
 
-    /// Добавляет силу; повтор с тем же названием уточняет тип урона и описание.
+    /// Добавляет силу; повтор с тем же названием уточняет тип урона, описание и стоимость маны.
     /// Возвращает `true`, если сила действительно новая.
     pub fn add(
         &mut self,
         name: &str,
         damage_kind: Option<DamageKind>,
         description: &str,
+        mana_cost: u16,
     ) -> Result<bool, PowerError> {
         let name = truncate(name, MAX_NAME_CHARS);
         if name.is_empty() {
@@ -92,6 +100,9 @@ impl Powers {
             if !description.is_empty() {
                 existing.description = description;
             }
+            if mana_cost > 0 {
+                existing.mana_cost = mana_cost;
+            }
             return Ok(false);
         }
 
@@ -99,6 +110,7 @@ impl Powers {
             name,
             damage_kind,
             description,
+            mana_cost,
         });
         while self.items.len() > MAX_POWERS {
             self.items.remove(0);
@@ -215,7 +227,7 @@ mod tests {
     #[test]
     fn empty_name_is_rejected() {
         let mut powers = Powers::default();
-        assert_eq!(powers.add("  ", None, ""), Err(PowerError::EmptyName));
+        assert_eq!(powers.add("  ", None, "", 0), Err(PowerError::EmptyName));
         assert!(powers.is_empty());
     }
 
@@ -224,12 +236,12 @@ mod tests {
         let mut powers = Powers::default();
         assert!(
             powers
-                .add("Ледяная игла", None, "Ледяной снаряд")
+                .add("Ледяная игла", None, "Ледяной снаряд", 0)
                 .expect("сила добавлена")
         );
         assert!(
             !powers
-                .add("ледяная игла", Some(DamageKind::Холод), "")
+                .add("ледяная игла", Some(DamageKind::Холод), "", 5)
                 .expect("сила обновлена")
         );
         assert_eq!(powers.len(), 1);
@@ -244,10 +256,10 @@ mod tests {
     fn invented_spell_is_found_in_any_case() {
         let mut powers = Powers::default();
         powers
-            .add("Ледяная игла", Some(DamageKind::Холод), "")
+            .add("Ледяная игла", Some(DamageKind::Холод), "", 5)
             .expect("сила добавлена");
         powers
-            .add("Огненный шар", None, "Взрыв пламени")
+            .add("Огненный шар", None, "Взрыв пламени", 10)
             .expect("сила добавлена");
 
         assert_eq!(
@@ -274,7 +286,7 @@ mod tests {
     fn removal_and_roundtrip() {
         let mut powers = Powers::default();
         powers
-            .add("Ледяная игла", Some(DamageKind::Холод), "Ледяной снаряд")
+            .add("Ледяная игла", Some(DamageKind::Холод), "Ледяной снаряд", 5)
             .expect("сила добавлена");
         assert_eq!(powers.all()[0].description(), "Ледяной снаряд");
         let json = serde_json::to_string(&powers).expect("сериализация");

@@ -40,7 +40,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
                     ui.label(slot_name);
                     match inventory.equipment().get(slot, ring) {
                         Some(item) => {
-                            ui.label(item.name())
+                            ui.label(format!("{} · {:.1}", item.name(), item.weight()))
                                 .on_hover_text(equip_tooltip(lang, item));
                             if ui.button(i18n::t(lang, Key::UnequipAction)).clicked() {
                                 action = Some(InventoryAction::Unequip(slot, ring));
@@ -84,10 +84,11 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
             }
             for item in inventory.bag_equipment() {
                 let label = format!(
-                    "{}: {} ({})",
+                    "{}: {} ({}) · {:.1}",
                     i18n::t(lang, Key::EquipAction),
                     item.name(),
-                    item.slot().label()
+                    item.slot().label(),
+                    item.weight()
                 );
                 let response = ui.button(label);
                 if response.clicked() {
@@ -165,7 +166,7 @@ fn equipment_line(lang: Lang, bonuses: &[i8; 6]) -> String {
 
 /// Краткое описание снаряжения для всплывающей подсказки.
 fn equip_tooltip(lang: Lang, item: &EquipItem) -> String {
-    let mut lines = vec![format!("{} · {}", item.rarity().label(), item.slot().label())];
+    let mut lines = vec![format!("{} · {} · {:.1}", item.rarity().label(), item.slot().label(), item.weight())];
 
     let modifiers: Vec<String> = item
         .modifiers()

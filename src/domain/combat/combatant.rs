@@ -36,6 +36,8 @@ pub struct Combatant {
     side: Side,
     hp: i16,
     max_hp: i16,
+    mp: u16,
+    max_mp: u16,
     abilities: [u8; 6],
     level: u8,
     damage: Dice,
@@ -64,6 +66,8 @@ impl Combatant {
             side,
             hp: max_hp,
             max_hp,
+            mp: 0,
+            max_mp: 0,
             abilities: abilities.map(|value| value.min(20)),
             level: level.max(1),
             damage,
@@ -74,7 +78,7 @@ impl Combatant {
         }
     }
 
-    /// Герой входит в бой с текущим здоровьем и своими характеристиками.
+    /// Герой входит в бой с текущим здоровьем, маной и своими характеристиками.
     pub fn from_character(id: Uuid, character: &Character, damage: Dice, range: Range) -> Self {
         let abilities = [
             character.score(Ability::Strength),
@@ -97,6 +101,8 @@ impl Combatant {
         combatant.hp = i16::try_from(character.hp())
             .unwrap_or(i16::MAX)
             .clamp(0, combatant.max_hp);
+        combatant.mp = character.mp();
+        combatant.max_mp = character.max_mp();
         combatant
     }
 
@@ -152,6 +158,32 @@ impl Combatant {
 
     pub fn morale(&self) -> i8 {
         self.morale
+    }
+
+    pub fn mp(&self) -> u16 {
+        self.mp
+    }
+
+    pub fn max_mp(&self) -> u16 {
+        self.max_mp
+    }
+
+    /// Пытается потратить ману. Возвращает true, если удалось.
+    pub fn spend_mp(&mut self, cost: u16) -> bool {
+        if self.mp >= cost {
+            self.mp -= cost;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Восстанавливает ману (не выше максимума).
+    pub fn restore_mp(&mut self, amount: u16) -> u16 {
+        let missing = self.max_mp - self.mp;
+        let restored = amount.min(missing);
+        self.mp += restored;
+        restored
     }
 
     pub fn is_alive(&self) -> bool {

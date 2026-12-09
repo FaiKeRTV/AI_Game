@@ -7,7 +7,7 @@
 use serde::Deserialize;
 
 use crate::domain::patch::{
-    CombatSetup, DiaryNoteSpec, FactSpec, ItemSpec, NpcSpec, NpcUpdate, ObjectiveProgress,
+    CombatSetup, DiaryNoteSpec, EquipSpec, FactSpec, ItemSpec, NpcSpec, NpcUpdate, ObjectiveProgress,
     ObjectiveSpec, PowerSpec, QuestSpec, QuestUpdate, StatePatch,
 };
 use crate::domain::{ActionProposal, Attitude, DamageKind, DiaryKind, NpcStatus, QuestStatus};
@@ -55,6 +55,7 @@ pub struct RawPatch {
     pub learn_power: Vec<RawPower>,
     pub start_combat: Option<CombatSetup>,
     pub combat_proposal: Option<ActionProposal>,
+    pub add_equipment: Vec<EquipSpec>,
 }
 
 /// Новая сила героя из ответа Мастера.
@@ -64,6 +65,8 @@ pub struct RawPower {
     pub name: String,
     pub damage_kind: Option<String>,
     pub description: String,
+    #[serde(default)]
+    pub mana_cost: u16,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -190,6 +193,7 @@ impl RawPatch {
                         name,
                         damage_kind: power.damage_kind.as_deref().and_then(damage_kind_from),
                         description: power.description,
+                        mana_cost: power.mana_cost,
                     })
                 })
                 .collect(),
@@ -198,6 +202,7 @@ impl RawPatch {
             combat_proposal: self.combat_proposal,
             combat_auto: false,
             combat_force_end: false,
+            add_equipment: self.add_equipment,
             ..StatePatch::default()
         }
     }

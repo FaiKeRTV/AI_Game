@@ -56,6 +56,9 @@ pub struct EquipSpec {
     pub history: String,
     #[serde(default)]
     pub restricted_to: Vec<Class>,
+    /// Вес предмета.
+    #[serde(default)]
+    pub weight: f32,
 }
 
 impl EquipSpec {
@@ -74,6 +77,7 @@ impl EquipSpec {
             self.description,
             self.history,
             self.restricted_to,
+            self.weight,
         )
     }
 }
@@ -143,6 +147,9 @@ pub struct PowerSpec {
     /// Короткое описание эффекта для книги заклинаний.
     #[serde(default)]
     pub description: String,
+    /// Стоимость в мане для использования.
+    #[serde(default)]
+    pub mana_cost: u16,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -367,7 +374,7 @@ impl StatePatch {
 
             // Лут, похожий на снаряжение (сапоги, меч, щит…), делаем надеваемым.
             if let Some(slot) = slot_from_name(&item.name) {
-                match EquipItem::plain_with(item.name.clone(), slot, item.description.clone()) {
+                match EquipItem::plain_with_weight(item.name.clone(), slot, item.description.clone(), item.weight) {
                     Ok(equipment) => {
                         let mut added = 0u32;
                         for _ in 0..item.qty.max(1) {
@@ -596,7 +603,7 @@ impl StatePatch {
         for power in self.learn_power {
             match state
                 .powers_mut()
-                .add(&power.name, power.damage_kind, &power.description)
+                .add(&power.name, power.damage_kind, &power.description, power.mana_cost)
             {
                 Ok(true) => {
                     events.push(SystemEvent::PowerLearned {
@@ -759,8 +766,12 @@ fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Ve
         let notable = notable_encounter(state, &encounter);
 
         if outcome == Outcome::Победа {
-            let xp = 25 * u32::try_from(enemy_count).unwrap_or(0);
-            if let Some(level) = state.character_mut().gain_xp(xp) {
+            let player_level = state.character().level();
+            let mut total_xp = 0u32;
+            for enemy in encounter.combatants().iter().filter(|c| c.side() == Side::Враг) {
+                total_xp = total_xp.saturating_add(crate::rules::xp_for_kill(enemy.level(), state.character()));
+            }
+            if let Some(level) = state.character_mut().gain_xp(total_xp) {
                 events.push(SystemEvent::LevelUp { level });
             }
         }
@@ -1143,6 +1154,7 @@ mod tests {
                 name: "Ледяная игла".to_owned(),
                 damage_kind: Some(DamageKind::Холод),
                 description: "Ледяной снаряд".to_owned(),
+                mana_cost: 5,
             }],
             ..StatePatch::default()
         }
