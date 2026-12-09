@@ -48,9 +48,9 @@ mod tests {
     use crate::domain::{Character, Inventory};
     use crate::persistence::InMemorySaveRepository;
 
-    fn state() -> GameState {
+        fn state() -> GameState {
         let hero =
-            Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
+            Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
                 .expect("герой");
         GameState::new(hero, Inventory::new(30.0))
     }

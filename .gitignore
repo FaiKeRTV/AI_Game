@@ -25,3 +25,36 @@ Thumbs.db
 # Cargo
 **/Cargo.toml.orig
 
+# VS Code / Rust Analyzer
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
+
+# Cargo generated
+**/*.rs.bk
+**/*.crate
+
+# Test coverage
+coverage/
+*.profraw
+*.profdata
+
+# Clippy cache
+.clippy/
+
+# Release artifacts
+*.deb
+*.rpm
+*.msi
+*.dmg
+*.pkg
+*.appimage
+
+# Local development
+.env
+.env.local
+
+# Benchmarks
+benches/target/
+*.bench
+

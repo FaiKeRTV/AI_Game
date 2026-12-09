@@ -81,16 +81,16 @@ pub fn from_save_str(text: &str) -> Result<GameState, SaveError> {
 }
 
 fn migrate(mut value: serde_json::Value, from: u32) -> Result<serde_json::Value, SaveError> {
-    // Миграция v1 -> v2: конвертация золота в медь (1 з = 100 м)
+    // Миграция v1 -> v2: старые сейвы хранили валюту в медных (copper), конвертируем в золото (100 м = 1 з)
     if from < 2 {
         if let Some(inventory) = value.get_mut("inventory") {
-            if let Some(gold) = inventory.get("gold") {
-                if let Some(gold_value) = gold.as_i64() {
-                    // Старые сейвы хранили золото в поле "gold". Конвертируем в медь.
-                    let copper = gold_value * 100;
-                    inventory["copper"] = serde_json::json!(copper);
+            if let Some(copper) = inventory.get("copper") {
+                if let Some(copper_value) = copper.as_i64() {
+                    // Старые сейвы хранили валюту в медных. Конвертируем в золото.
+                    let gold = copper_value / 100;
+                    inventory["gold"] = serde_json::json!(gold);
                     // Удаляем старое поле, чтобы не дублировать
-                    inventory.as_object_mut().map(|obj| obj.remove("gold"));
+                    inventory.as_object_mut().map(|obj| obj.remove("copper"));
                 }
             }
         }
@@ -118,10 +118,10 @@ mod tests {
     use uuid::Uuid;
 
     fn state() -> GameState {
-        let hero =
-            Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
-                .expect("валидный герой");
-        GameState::new(hero, Inventory::new(30.0)).with_seed(5)
+            let hero =
+                Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
+                    .expect("валидный герой");
+            GameState::new(hero, Inventory::new(30.0)).with_seed(5)
     }
 
     fn temp_dir() -> PathBuf {
@@ -175,29 +175,28 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn migration_v1_gold_to_v2_copper() {
+        #[test]
+    fn migration_v1_copper_to_v2_gold() {
         // Используем миграцию напрямую через from_save_str с полным валидным сейвом v1
         let mut state = state(); // v2 state
-        state.inventory_mut().earn(12); // 12 золота = 1200 медных
+        state.inventory_mut().earn(12); // 12 золота
         
         // Сериализуем в JSON
         let mut json = serde_json::to_value(&state).expect("сериализация");
         
-        // Модифицируем: меняем версию на 1, заменяем copper на gold
+        // Модифицируем: меняем версию на 1, заменяем gold на copper (как было в v1)
         json["schema_version"] = serde_json::json!(1);
         if let Some(inventory) = json.get_mut("inventory") {
-            inventory["gold"] = serde_json::json!(12);
-            inventory.as_object_mut().map(|obj| obj.remove("copper"));
+            inventory["copper"] = serde_json::json!(1200); // 12 золот в медных
+            inventory.as_object_mut().map(|obj| obj.remove("gold"));
         }
         
         let old_save = serde_json::to_string(&json).expect("JSON to string");
         
         let restored = from_save_str(&old_save).expect("миграция прошла");
-        // 12 золота должно стать 1200 медных (1200 = 1 п 2 з)
-        assert_eq!(restored.inventory().copper(), 1200);
+        // 1200 медных должно стать 12 золота
         assert_eq!(restored.inventory().gold(), 12);
-        // format_money показывает в largest denominations: 1200 м = 1 п 2 з
-        assert_eq!(restored.inventory().format_money(), "1 п 2 з");
+                // format_money показывает просто число
+        assert_eq!(restored.inventory().format_money(), "12");
     }
 }

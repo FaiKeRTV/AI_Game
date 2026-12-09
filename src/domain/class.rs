@@ -80,27 +80,7 @@ impl Class {
         }
     }
 
-    /// Кость здоровья класса.
-    pub fn hit_die(self) -> u8 {
-        match self {
-            Self::Warrior => 10,
-            Self::Rogue => 8,
-            Self::Mage => 6,
-            Self::Priest => 8,
-        }
-    }
-
-    /// Прирост максимума HP за каждый новый уровень.
-    pub fn hp_per_level(self) -> u8 {
-        (self.hit_die() / 2).max(1)
-    }
-
-    /// Максимум HP на первом уровне.
-    pub fn max_hp_level1(self) -> u16 {
-        u16::from(self.hit_die())
-    }
-
-    /// Базовый класс брони без учёта характеристик.
+        /// Базовый класс брони без учёта характеристик.
     pub fn base_ac(self) -> u8 {
         10
     }

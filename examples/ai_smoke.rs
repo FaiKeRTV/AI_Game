@@ -76,11 +76,10 @@ fn main() {
     }
 
     println!("\n== Ход ==");
-    let hero = Character::with_base(
+        let hero = Character::with_base(
         "Кейл из Тарна",
         Class::Warrior,
         [14, 12, 13, 10, 15, 8],
-        45,
         15,
     )
     .expect("герой валиден");

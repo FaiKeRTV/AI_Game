@@ -45,7 +45,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
                 )
             });
 
-        let ratio = if max_hp <= 0 {
+                let ratio = if max_hp <= 0 {
             0.0
         } else {
             f32::from(hp) / f32::from(max_hp)
@@ -53,6 +53,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
         ui.add(
             egui::ProgressBar::new(ratio)
                 .desired_width(140.0)
+                .fill(egui::Color32::from_rgb(200, 40, 40))
                 .text(format!(
                     "{} {}/{}",
                     i18n::t(lang, Key::StatusHp),
@@ -61,7 +62,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
                 )),
         );
 
-        // MP progress bar
+                // MP progress bar
         let mp_ratio = if hero.max_mp() > 0 {
             hero.mp() as f32 / hero.max_mp() as f32
         } else {
@@ -70,6 +71,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
         ui.add(
             egui::ProgressBar::new(mp_ratio.clamp(0.0, 1.0))
                 .desired_width(100.0)
+                .fill(egui::Color32::from_rgb(140, 50, 180))
                 .text(format!(
                     "{} {}/{}",
                     i18n::t(lang, Key::StatusMp),
@@ -80,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
 
         ui.separator();
 
-        // XP progress bar
+                // XP progress bar
         let xp_for_current = crate::domain::character::xp_for_level(hero.level());
         let next_level_xp = xp_for_next_level(hero.level());
         let xp_into_level = hero.xp().saturating_sub(xp_for_current);
@@ -92,6 +94,7 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> StatusBarAction
         ui.add(
             egui::ProgressBar::new(xp_ratio.clamp(0.0, 1.0))
                 .desired_width(120.0)
+                .fill(egui::Color32::from_rgb(40, 100, 220))
                 .text(format!(
                     "{} {}/{}",
                     i18n::t(lang, Key::StatusXp),

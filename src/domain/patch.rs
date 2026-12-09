@@ -756,17 +756,12 @@ const MAX_AUTO_STEPS: u16 = 64;
 fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Vec<SystemEvent>) {
     if let Some(outcome) = encounter.outcome() {
         let rounds = encounter.round();
-        let enemy_count = encounter
-            .combatants()
-            .iter()
-            .filter(|combatant| combatant.side() == Side::Враг)
-            .count();
         let location = state.location().to_owned();
         let at = state.time();
         let notable = notable_encounter(state, &encounter);
 
-        if outcome == Outcome::Победа {
-            let player_level = state.character().level();
+                if outcome == Outcome::Победа {
+            let _player_level = state.character().level();
             let mut total_xp = 0u32;
             for enemy in encounter.combatants().iter().filter(|c| c.side() == Side::Враг) {
                 total_xp = total_xp.saturating_add(crate::rules::xp_for_kill(enemy.level(), state.character()));
@@ -898,10 +893,10 @@ mod tests {
     use crate::domain::journal::JournalError;
 
     fn state() -> GameState {
-        let hero =
-            Character::with_base("Кейл", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
-                .expect("валидный герой");
-        GameState::new(hero, Inventory::new(20.0)).with_seed(3)
+            let hero =
+                Character::with_base("Кейл", Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
+                    .expect("валидный герой");
+            GameState::new(hero, Inventory::new(20.0)).with_seed(3)
     }
 
     #[test]
@@ -1346,7 +1341,7 @@ mod tests {
         assert!(matches!(rejects[0], PatchReject::Combat(_)));
     }
 
-    #[test]
+        #[test]
     fn damage_and_time_are_applied() {
         let mut state = state();
         let patch = StatePatch {
@@ -1355,7 +1350,8 @@ mod tests {
             ..StatePatch::default()
         };
         let applied = patch.apply(&mut state).expect("патч валиден");
-        assert_eq!(state.character().hp(), 35);
+        // CON=13: max_hp = 20 + 3*1 + 5*13 = 88, after -10 damage = 78
+        assert_eq!(state.character().hp(), 78);
         assert_eq!(state.time().minutes(), 480 + 30);
         assert!(
             applied
@@ -1435,7 +1431,7 @@ mod tests {
         ));
     }
 
-    #[test]
+        #[test]
     fn validate_does_not_mutate_state() {
         let state = state();
         let patch = StatePatch {
@@ -1443,7 +1439,8 @@ mod tests {
             ..StatePatch::default()
         };
         patch.validate(&state).expect("патч валиден");
-        assert_eq!(state.character().hp(), 45);
+        // CON=13: max_hp = 20 + 3*1 + 5*13 = 88
+        assert_eq!(state.character().hp(), 88);
     }
 
     #[test]

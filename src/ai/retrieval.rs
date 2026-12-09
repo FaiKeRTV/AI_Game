@@ -153,9 +153,9 @@ mod tests {
     use crate::domain::{Character, FactSource, Inventory};
 
     fn state() -> GameState {
-        let hero =
-            Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
-                .expect("герой");
+            let hero =
+                Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
+                    .expect("герой");
         let mut state = GameState::new(hero, Inventory::new(30.0));
         StatePatch {
             quests_add: vec![QuestSpec {

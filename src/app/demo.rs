@@ -24,7 +24,6 @@ pub fn demo_state() -> GameState {
     let hero = Character::new(
         "Кейл из Тарна",
         class,
-        class.max_hp_level1(),
         class.base_ac(),
     )
     .expect("демо-герой всегда валиден");

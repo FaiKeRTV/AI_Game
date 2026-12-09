@@ -20,10 +20,9 @@ memory_add или start_combat. Не оставляй обещаний «на п
 этот ход обязан его отыграть: путники приходят, нападение случается или
 объясняется, почему ожидание ничего не дало.
 
-Валютная система: 10 медных (м) = 1 серебро (с), 10 серебра = 1 золото (з), 10 золота = 1 платина (п).
-В нарративе указывай цены в удобных единицах: «3 м», «1 с 5 м», «2 з», «1 п 3 з» и т.д.
-Поле `gold_delta` в патче — изменение в ЦЕЛЫХ ЗОЛОТЫХ (1 = 1 золото). Для дробных сумм
-опиши изменение в нарративе, а в патче округли до целого золота (или используй add_items/remove_items).
+В игре используется только золото как валюта.
+  В нарративе указывай цены в золоте: «3 золотых монеты», «12 золотых монеты», «50 золотых монеты» и т.д.
+  Поле `gold_delta` в патче — изменение в ЦЕЛЫХ ЗОЛОТЫХ (1 = 1 золото).
 
 **Расчёт времени (`time_advance_minutes`):**
 Оцени, сколько минут займёт действие игрока, исходя из контекста:
@@ -43,7 +42,7 @@ memory_add или start_combat. Не оставляй обещаний «на п
 
 Верни `time_advance_minutes` в патче. Если действие мгновенное — 0. Не пиши «время не считается» — верни число.
 
-Ответ — ровно один JSON-объект по схеме:
+Ответ — ровно один JSON-объект по схеме (все поля опциональны, заполняй только нужные):
 {
   "narrative": "текст для игрока",
   "state_patch": {
@@ -51,22 +50,24 @@ memory_add или start_combat. Не оставляй обещаний «на п
     "gold_delta": 0,
     "xp_delta": 0,
     "time_advance_minutes": 0,
-    "location": "необязательно",
-    "add_items": [{"name": "Ключ", "qty": 1, "weight": 0.1, "description": "Ржавый ключ от подвала."}],
-    "remove_items": [{"name": "Хлеб", "qty": 1}],
-    "add_npcs": [{"name": "Марта", "role": "трактирщица", "attitude": "friendly"}],
-    "npc_update": [{"name": "Игнатиус", "status": "dead"}],
-    "quests_add": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать подвал", "target": 1}]}],
-    "quests_update": [{"title": "Найти ключ", "status": "completed", "objectives_update": [{"text": "Обыскать подвал", "current": 1}]}],
-    "memory_add": [{"key": "ключ найден", "statement": "Ключ найден в подвале", "importance": 4}],
-    "learn_power": [{"name": "Ледяная игла", "damage_kind": "cold", "description": "Ледяной снаряд пробивает броню", "mana_cost": 5}],
-    "add_equipment": [{"name": "Кольцо силы", "slot": "ring", "rarity": "rare", "modifiers": [{"ability": "strength", "amount": 2}], "description": "Увеличивает силу", "weight": 0.1}]
+    "location": "",
+    "add_items": [],
+    "remove_items": [],
+    "add_npcs": [],
+    "npc_update": [],
+    "quests_add": [],
+    "quests_update": [],
+    "memory_add": [],
+    "learn_power": [],
+    "add_equipment": []
   },
-  "diary_note": {"kind": "Находка", "title": "Ключ", "text": "Ключ найден.", "importance": 4},
-  "dice_requests": [{"reason": "Взлом замка", "ability": "dexterity", "dc": 13}],
+  "diary_note": null,
+  "dice_requests": [],
   "start_combat": null,
-  "suggested_actions": ["Осмотреть сундук"]
+  "suggested_actions": []
 }
+
+ВАЖНО: Не используй примеры из схемы как шаблоны. Придумывай уникальные имена, локации, предметы, квесты и NPC для каждой новой кампании. Не повторяй «Ключ", "Марту", "Игнатиуса", "Кольцо силы" и прочие шаблонные сущности.
 
 Правила:
 - diary_note — только значимые события: легендарный предмет, сильный враг, новый город,
@@ -82,6 +83,8 @@ memory_add или start_combat. Не оставляй обещаний «на п
   gold_delta, add_items или remove_items;
 - у каждого предмета в add_items указывай короткое description (одна фраза) —
   оно показывается игроку во всплывающей подсказке;
+- если предмет должен давать бонусы/дебаффы к характеристикам — используй add_equipment
+  с полями rarity, modifiers, slot, weight, description; обычные add_items НЕ дают статов;
 - если находка или событие закрывает подцель — верни quests_update в этом же ответе;
 - новую силу герой получает только через learn_power: без записи он её не знает
   и не может применить; damage_kind — fire, cold, lightning, poison, radiant,
@@ -99,27 +102,40 @@ const WORLD_TEMPLATE: &str = r#"Ты создаёшь НОВЫЙ МИР для �
 Тон: __TONE__
 Язык контента: __LANG__
 
-Валютная система: 10 медных (м) = 1 серебро (с), 10 серебра = 1 золото (з), 10 золота = 1 платина (п).
+В игре используется только золото как валюта.
 Поле "gold" — стартовые деньги в ЦЕЛЫХ ЗОЛОТЫХ.
 
 Ответ — ровно один JSON-объект строго с этими полями (никаких других):
 {
-  "name": "название мира",
-  "premise": "одна фраза о мире",
+  "name": "уникальное название мира",
+  "premise": "одна фраза о сути мира",
   "location": "стартовая локация",
   "hero_name": "имя героя",
   "stats": [14, 12, 13, 10, 15, 8],
   "max_hp": 45,
   "ac": 15,
   "gold": 12,
-  "items": [{"name": "Дорожный плащ", "qty": 1, "weight": 1.0, "description": "Тёплый плащ путника."}],
-  "npcs": [{"name": "Дорн", "role": "трактирщик", "attitude": "neutral"}],
-  "quests": [{"title": "Найти ключ", "objectives": [{"text": "Обыскать таверну", "target": 3}]}],
-  "facts": [{"key": "начало", "statement": "Кампания началась", "importance": 3}],
-  "add_equipment": [{"name": "Кольцо силы", "slot": "ring", "rarity": "rare", "modifiers": [{"ability": "strength", "amount": 2}], "description": "Увеличивает силу", "weight": 0.1}]
+  "items": [],
+  "npcs": [],
+  "quests": [],
+  "facts": [],
+  "add_equipment": []
 }
 Все числа должны быть правдоподобными для D&D 5e: характеристики 1–20, HP больше нуля.
-Проверь перед ответом: в объекте есть name, premise, location, hero_name, stats, max_hp, ac, gold, items, npcs, quests, facts."#;
+Проверь перед ответом: в объекте есть name, premise, location, hero_name, stats, max_hp, ac, gold, items, npcs, quests, facts.
+
+ВАЖНО: Придумывай уникальный мир, локации, NPC, квесты и предметы для каждой новой кампании. Не используй шаблонные имена ("Дорн", "Ключ", "Кольцо силы", "Тарн" и т.д.). Пустые массивы допустимы — заполняй только то, что уместно для твоего мира.
+
+Редкость (rarity) задаёт пределы модификаторов:
+- common (обычная): 0..+1
+- uncommon (необычная): -1..+2
+- rare (редкая): -2..+3
+- epic (эпическая): -2..+4
+- legendary (легендарная): -3..+5
+- unique (уникальная): обязательно и бонус, и дебафф (например +3 СИЛ, -1 ХАР)
+Модификаторы: ability — strength/dexterity/constitution/intelligence/wisdom/charisma, amount — число.
+Слоты (slot): head, body, main_hand, off_hand, gloves, belt, legs, accessory, ring.
+Обычные предметы (add_items) НЕ дают бонусов к статам — только add_equipment."#;
 
 const TURN_TEMPLATE: &str = r#"Ты ведёшь ход игры. Ответ — схема хода (narrative, state_patch, ...), а не схема мира.
 Локация: __LOCATION__

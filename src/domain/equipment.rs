@@ -499,7 +499,7 @@ impl Equipment {
         items.into_iter()
     }
 
-    /// Суммарные модификаторы характеристик от надетого снаряжения.
+        /// Суммарные модификаторы характеристик от надетого снаряжения.
     pub fn bonuses(&self) -> [i8; 6] {
         let mut out = [0i8; 6];
         for item in self.iter() {
@@ -509,6 +509,11 @@ impl Equipment {
             }
         }
         out
+    }
+
+    /// Суммарный вес надетого снаряжения.
+    pub fn total_weight(&self) -> f32 {
+        self.iter().map(|item| item.weight()).sum()
     }
 
     pub fn is_empty(&self) -> bool {

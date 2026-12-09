@@ -65,12 +65,12 @@ mod tests {
     use crate::domain::{Character, Inventory};
 
     fn state() -> GameState {
-        let hero =
-            Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)
-                .expect("валидный герой");
-        let mut inventory = Inventory::new(30.0);
-        inventory.earn(3);
-        GameState::new(hero, inventory)
+            let hero =
+                Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
+                    .expect("валидный герой");
+            let mut inventory = Inventory::new(30.0);
+            inventory.earn(3);
+            GameState::new(hero, inventory)
     }
 
     #[test]

@@ -9,8 +9,8 @@ use ai_game::domain::{Character, Class, GameState, Inventory};
 use ai_game::rules::combat::enemy;
 
 fn main() -> anyhow::Result<()> {
-    let hero =
-        Character::with_base("Кейл из Тарна", Class::Warrior, [14, 12, 13, 10, 15, 8], 45, 15)?;
+        let hero =
+        Character::with_base("Кейл из Тарна", Class::Warrior, [14, 12, 13, 10, 15, 8], 15)?;
     let mut state = GameState::new(hero, Inventory::new(30.0)).with_seed(11);
 
     let setup = StatePatch {

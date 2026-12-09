@@ -119,12 +119,42 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Inventor
             }
         });
 
+        let weight = inventory.carried_weight();
+    let weight_display = if weight.abs() < 0.05 { 0.0 } else { weight };
     ui.label(format!(
         "{}: {:.1} / {:.0}",
         i18n::t(lang, Key::StatusWeight),
-        inventory.carried_weight(),
+        weight_display,
         inventory.capacity()
     ));
+        // Общий вес с надетым снаряжением
+    let total_weight = inventory.carried_weight();
+    let weight_display = if total_weight.abs() < 0.05 { 0.0 } else { total_weight };
+    
+    // Вес в всплывающей подсказке
+    let weight_label = format!(
+        "{}: {:.1} / {:.0}",
+        i18n::t(lang, Key::StatusWeight),
+        weight_display,
+        inventory.capacity()
+    );
+    
+    // Вес снаряжения для tooltip
+    let equipment_weight = inventory.equipment().total_weight();
+    let items_weight = inventory.items().iter().map(|i| i.weight() * i.qty() as f32).sum::<f32>();
+    
+    ui.label(weight_label)
+        .on_hover_text(format!(
+            "{}:
+  Снаряжение: {:.1}
+  Предметы: {:.1}
+  Вместимость: {:.0}",
+            i18n::t(lang, Key::StatusWeight),
+            equipment_weight,
+            items_weight,
+            inventory.capacity()
+        ));
+    
     ui.label(format!(
         "{}: {}",
         i18n::t(lang, Key::StatusGold),

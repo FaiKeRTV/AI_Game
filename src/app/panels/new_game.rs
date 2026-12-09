@@ -266,12 +266,12 @@ fn show_summary(ui: &mut egui::Ui, lang: Lang, state: &mut NewGameState) -> Opti
         i18n::t(lang, Key::CreationClass),
         state.class.label()
     ));
-    ui.label(format!(
+        ui.label(format!(
         "{}: 1 · {}: {} · HP: {}",
         i18n::t(lang, Key::StatusLevel),
         i18n::t(lang, Key::StatusAc),
         state.class.base_ac(),
-        state.class.max_hp_level1()
+        20 + 3 + 5 * 0  // база 20 + уровень*3 + CON*5 (при CON=0)
     ));
     ui.weak(i18n::t(lang, Key::CreationStatsZero));
 

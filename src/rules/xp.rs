@@ -87,14 +87,14 @@ mod tests {
     use crate::domain::{Character, Class};
 
     fn hero(level: u8) -> Character {
-        let mut c = Character::with_base("Test", Class::Warrior, [10; 6], 10, 10)
-            .expect("valid");
-        // Добавляем XP для достижения нужного уровня
-        for _ in 1..level {
-            let needed = crate::domain::character::xp_for_next_level(c.level());
-            c.gain_xp(needed);
-        }
-        c
+            let mut c = Character::with_base("Test", Class::Warrior, [10; 6], 10)
+                .expect("valid");
+            // Добавляем XP для достижения нужного уровня
+            for _ in 1..level {
+                let needed = crate::domain::character::xp_for_next_level(c.level());
+                c.gain_xp(needed);
+            }
+            c
     }
 
     #[test]

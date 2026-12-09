@@ -1067,7 +1067,7 @@ fn state_from_draft(
     } else {
         build.name.clone()
     };
-    let mut hero = Character::new(hero_name, class, class.max_hp_level1(), class.base_ac())
+    let mut hero = Character::new(hero_name, class, class.base_ac())
         .expect("заготовка героя всегда валидна");
     hero.set_bio(build.bio.clone());
 
@@ -1519,7 +1519,7 @@ mod tests {
         let mut app = test_app(Arc::clone(&master) as Arc<dyn GameMaster>);
         // Ловкость 20: d20 + 5 всегда выше DC 1.
         app.state = GameState::new(
-            Character::with_base("Кейл", Class::Warrior, [20; 6], 45, 15).expect("герой"),
+            Character::with_base("Кейл", Class::Warrior, [20; 6], 15).expect("герой"),
             Inventory::new(30.0),
         )
         .with_seed(5);
@@ -1569,3 +1569,4 @@ mod tests {
         assert!(log.contains("связка ключей"), "награда попала в ленту");
     }
 }
+

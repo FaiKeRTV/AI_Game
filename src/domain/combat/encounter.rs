@@ -218,7 +218,7 @@ impl Encounter {
             return Ok(events);
         }
 
-        let actor_index = self
+                let actor_index = self
             .index(actor_id)
             .ok_or(IntentReject::НеизвестныйУчастник)?;
         let target_index = proposal.target.and_then(|id| self.index(id));
@@ -241,11 +241,6 @@ impl Encounter {
                 }
             }
         }
-
-        let actor_index = self
-            .index(actor_id)
-            .ok_or(IntentReject::НеизвестныйУчастник)?;
-        let target_index = proposal.target.and_then(|id| self.index(id));
 
         let spec = modifiers::build_check(self, &proposal);
         let mut result = resolve::resolve(
