@@ -1,7 +1,0 @@
-{
-  "base_url": "http://localhost:11434/v1",
-  "api_key": "",
-  "model": "qwen2.5",
-  "temperature": 0.8,
-  "context_budget_chars": 6000
-}
