@@ -24,6 +24,14 @@ memory_add или start_combat. Не оставляй обещаний «на п
   В нарративе указывай цены в золоте: «3 золотых монеты», «12 золотых монеты», «50 золотых монеты» и т.д.
   Поле `gold_delta` в патче — изменение в ЦЕЛЫХ ЗОЛОТЫХ (1 = 1 золото).
 
+**ЖАНР КАМПАНИИ: __GENRE__**
+СТРОГОЕ ПРАВИЛО: Ты ОБЯЗАН соблюдать заявленный жанр.
+- Если жанр «фэнтези» / «fantasy» — НЕТ космических станций, лазеров, ИИ, киборгов, космических кораблей.
+- Если жанр «киберпанк» / «cyberpunk» — НЕТ магии, драконов, древних руин, мечей и щитов (если только это не стилизованный ретро-фьютуризм).
+- Если жанр «пост-апокалипсис» / «post-apocalyptic» — НЕТ высоких технологий, работающих gouvernment'ов, чистых городов.
+- Если жанр «ужасы» / «horror» — НЕТ супергероев, счастливых концовок, мощных артефактов, решающих всё.
+- Любые элементы, не соответствующие жанру, ЗАПРЕЩЕНЫ. Не смешивай сеттинги.
+
 **Расчёт времени (`time_advance_minutes`):**
 Оцени, сколько минут займёт действие игрока, исходя из контекста:
 - **Мгновенно (0):** речь, взгляд, мысль, ожидание.
@@ -192,8 +200,10 @@ __CONTEXT__
 Верни state_patch с конкретными последствиями (gold_delta, xp_delta, add_items, quests_update, memory_add, add_npcs).
 Новых проверок (dice_requests) не запрашивай. Ответ — только JSON."#;
 
-pub fn system_prompt(content_lang: Lang) -> String {
-    SYSTEM_TEMPLATE.replace("__LANG__", language_name(content_lang))
+pub fn system_prompt(content_lang: Lang, genre: &str) -> String {
+    SYSTEM_TEMPLATE
+        .replace("__LANG__", language_name(content_lang))
+        .replace("__GENRE__", genre)
 }
 
 pub fn world_prompt(request: &WorldRequest) -> String {
@@ -312,13 +322,16 @@ mod tests {
 
     #[test]
     fn system_prompt_contains_schema_and_language() {
-        let ru = system_prompt(Lang::Ru);
-        let en = system_prompt(Lang::En);
+        let ru = system_prompt(Lang::Ru, "фэнтези");
+        let en = system_prompt(Lang::En, "fantasy");
         assert!(ru.contains("JSON"));
         assert!(ru.contains("state_patch"));
         assert!(ru.contains("русском"));
         assert!(en.contains("английском"));
         assert_ne!(ru, en);
+        // Проверяем, что жанр подставился в промпт
+        assert!(ru.contains("ЖАНР КАМПАНИИ: фэнтези"));
+        assert!(en.contains("ЖАНР КАМПАНИИ: fantasy"));
     }
 
     #[test]

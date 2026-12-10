@@ -80,6 +80,10 @@ pub struct TurnContext {
     /// `Some` — это второй запрос: Мастер отыгрывает последствия проверки,
     /// новых бросков не заказывает.
     pub outcome: Option<CheckOutcome>,
+    /// Жанр кампании (фэнтези, киберпанк, пост-апокалипсис и т.д.).
+    /// Мастер ОБЯЗАН соблюдать этот жанр и не выводить персонажей/события
+    /// из других сеттингов (нет космических станций в фэнтези, нет магии в хард-сайфай).
+    pub genre: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,7 +235,7 @@ impl OpenAiMaster {
 
 impl GameMaster for OpenAiMaster {
     fn new_world(&self, request: &WorldRequest) -> Result<WorldDraft, AiError> {
-        let system = prompt::system_prompt(request.content_lang);
+        let system = prompt::system_prompt(request.content_lang, &request.genre);
         let user = prompt::world_prompt(request);
         let first = self.ask(&system, &user)?;
 
@@ -246,7 +250,7 @@ impl GameMaster for OpenAiMaster {
     }
 
     fn take_turn(&self, context: &TurnContext) -> Result<MasterReply, AiError> {
-        let system = prompt::system_prompt(context.lang);
+        let system = prompt::system_prompt(context.lang, &context.genre);
         let user = prompt::turn_prompt(context, self.config.context_budget_chars);
         let first = self.ask(&system, &user)?;
 

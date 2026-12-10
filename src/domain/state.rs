@@ -39,6 +39,10 @@ pub struct GameState {
     encounter: Option<Encounter>,
     time: GameTime,
     location: String,
+    /// Жанр кампании, заданный при создании мира. Используется для строгого
+    /// соблюдения сеттинга Мастером (фэнтези, киберпанк, пост-апокалипсис и т.д.).
+    #[serde(default)]
+    genre: String,
     rng: SeededRng,
 }
 
@@ -58,6 +62,7 @@ impl GameState {
             encounter: None,
             time: GameTime::start(),
             location: DEFAULT_LOCATION.to_owned(),
+            genre: String::new(),
             rng: SeededRng::new(0),
         };
         state.recompute_equipment();
@@ -191,6 +196,16 @@ impl GameState {
 
     pub fn rng_mut(&mut self) -> &mut SeededRng {
         &mut self.rng
+    }
+
+    /// Возвращает жанр кампании (пустая строка, если не задан).
+    pub fn genre(&self) -> &str {
+        &self.genre
+    }
+
+    /// Устанавливает жанр кампании. Вызывается один раз при создании мира.
+    pub(crate) fn set_genre(&mut self, genre: impl Into<String>) {
+        self.genre = genre.into();
     }
 
     /// Единственный путь мутации состояния извне движка.

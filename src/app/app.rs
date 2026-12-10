@@ -67,6 +67,8 @@ pub struct AiGameApp {
     new_game: NewGameState,
     /// Заготовка героя, ожидающая черновик мира.
     pending_build: Option<CharacterBuild>,
+    /// Жанр кампании, ожидающий черновик мира (передаётся в state_from_draft).
+    pending_genre: Option<String>,
     settings: SettingsState,
     suggestions: Vec<String>,
     autosave: Autosave,
@@ -150,6 +152,7 @@ impl AiGameApp {
             world_rx: None,
             new_game: NewGameState::default(),
             pending_build: None,
+            pending_genre: None,
             suggestions,
             autosave,
             seen_combat_events: 0,
@@ -221,7 +224,8 @@ impl AiGameApp {
             .pending_build
             .take()
             .unwrap_or_else(|| CharacterBuild::new("Странник", Class::Warrior));
-        let (state, applied, headline) = state_from_draft(draft, build);
+        let genre = self.pending_genre.take().unwrap_or_default();
+        let (state, applied, headline) = state_from_draft(draft, build, genre);
 
         let mut log = NarrativeLog::default();
         match applied {
@@ -722,6 +726,7 @@ impl AiGameApp {
             match action {
                 NewGameAction::Generate(request, build) => {
                     self.pending_build = Some(build);
+                    self.pending_genre = Some(request.genre.clone());
                     self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
                     self.new_game.busy = true;
                 }
@@ -996,6 +1001,8 @@ fn snapshot(
         // Контент мира живёт на своём языке и не переключается вместе с UI.
         lang: Lang::Ru,
         outcome,
+        // Жанр кампании — строгое правило для Мастера.
+        genre: state.genre().to_owned(),
     }
 }
 
@@ -1045,6 +1052,7 @@ fn combat_context(state: &GameState, facts: String) -> TurnContext {
 fn state_from_draft(
     draft: WorldDraft,
     build: CharacterBuild,
+    genre: String,
 ) -> (
     GameState,
     Result<Vec<SystemEvent>, Vec<PatchReject>>,
@@ -1078,6 +1086,8 @@ fn state_from_draft(
         .expect("стартовое снаряжение помещается в сумку");
 
     let mut state = GameState::new(hero, inventory).with_seed(11);
+    // Сохраняем жанр кампании для строгого соблюдения Мастером.
+    state.set_genre(genre);
     // Стартовый набор героя определяет класс, а не черновик мира: иначе
     // магу достались бы меч и щит из сгенерированного лута.
     let patch = StatePatch {
@@ -1092,7 +1102,9 @@ fn state_from_draft(
 }
 
 fn demo_start() -> (GameState, NarrativeLog, Vec<String>) {
-    let state = demo::demo_state();
+    let mut state = demo::demo_state();
+    // Демо-кампания использует классическое фэнтези.
+    state.set_genre("классическое фэнтези");
     let mut log = NarrativeLog::default();
     let spans = state
         .codex()
@@ -1271,7 +1283,7 @@ mod tests {
             .expect("мир создан");
 
         let (state, applied, headline) =
-            state_from_draft(draft, CharacterBuild::new("Кейл из Тарна", Class::Warrior));
+            state_from_draft(draft, CharacterBuild::new("Кейл из Тарна", Class::Warrior), "тёмное фэнтези".to_owned());
         assert!(applied.is_ok(), "стартовый патч валиден");
         assert!(headline.contains("тёмное фэнтези"));
         assert_eq!(state.journal().npcs().len(), 3);
@@ -1372,6 +1384,7 @@ mod tests {
             world_rx: None,
             new_game: NewGameState::default(),
             pending_build: None,
+            pending_genre: None,
             settings: SettingsState::new(AiConfig::default()),
             suggestions: Vec::new(),
             autosave: Autosave::new(

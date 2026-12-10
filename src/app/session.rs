@@ -134,6 +134,7 @@ mod tests {
             context: String::new(),
             lang: Lang::Ru,
             outcome: None,
+            genre: String::new(),
         }
     }
 

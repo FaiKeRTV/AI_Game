@@ -117,6 +117,7 @@ fn main() {
         context: built.text,
         lang: Lang::Ru,
         outcome: None,
+        genre: state.genre().to_owned(),
     };
 
     match master.take_turn(&context) {
