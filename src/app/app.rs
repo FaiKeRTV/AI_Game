@@ -1047,6 +1047,8 @@ fn snapshot(
     context: String,
     outcome: Option<CheckOutcome>,
 ) -> TurnContext {
+    // Считаем, сколько раз подряд игрок повторял это действие
+    let repeated_count = state.history().count_repeated_action(&action);
     TurnContext {
         location: state.location().to_owned(),
         action,
@@ -1063,6 +1065,8 @@ fn snapshot(
         outcome,
         // Жанр кампании — строгое правило для Мастера.
         genre: state.genre().to_owned(),
+        // Количество повторов действия — для повышения DC и наказаний.
+        repeated_count,
     }
 }
 

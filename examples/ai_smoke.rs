@@ -118,6 +118,7 @@ fn main() {
         lang: Lang::Ru,
         outcome: None,
         genre: state.genre().to_owned(),
+        repeated_count: 0,
     };
 
     match master.take_turn(&context) {

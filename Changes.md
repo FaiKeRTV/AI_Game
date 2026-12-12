@@ -1,14 +1,5 @@
 # Changelog
 
-## 2026-12-10 19:30 — Изучение проекта
-
-**Request:** Изучить структуру и состояние проекта AI_Game
-**Changes:**
-- Прочитаны основные модули: domain, ai, app, rules, persistence
-- Запущены все тесты (302 passed)
-- Проверен clippy (12 предупреждений) и форматирование (есть отличия)
-**Status:** no changes needed
-
 ## 2026-12-10 20:15 — Добавлено строгое правило жанра для Мастера
 
 **Request:** Добавить строгое правило для Мастера, чтобы он соблюдал жанр, выбранный игроком при создании кампании (фэнтези, киберпанк, пост-апокалипсис и т.д.)
@@ -42,4 +33,20 @@
 - src/rules/combat/parse.rs: инициализация `requires_crit: false` во всех конструкторах `ActionProposal`
 - src/app/app.rs: в `roll_dice` проверка `requires_crit` — успех только при крите; начисление 10 XP за каждую успешную проверку (не только в бою)
 - examples/ai_smoke.rs: обновлён тестовый `DiceRequest` с `requires_crit: false`
+**Status:** done
+
+
+## 2026-12-10 23:00 — Механика повторяющихся действий: рост DC и наказания за провалы
+
+**Request:** Если игрок повторяет одно и то же действие, сложность растёт с каждым разом, а за каждый не успех ИИ мастер наказывает игрока (hp, gold, предметы, репутация), но не ломает суть повествования
+**Changes:**
+- src/domain/history.rs: добавлен метод `count_repeated_action()` для подсчёта подряд идущих одинаковых действий игрока
+- src/ai/master.rs: добавлено поле `repeated_count` в `TurnContext`
+- src/ai/prompt.rs: 
+  - Добавлен блок **ПОВТОРНЫЕ ДЕЙСТВИЯ И НАКАЗАНИЯ ЗА ПРОВАЛЫ** в `SYSTEM_TEMPLATE`
+  - Добавлено поле `__REPEATED_COUNT__` в `TURN_TEMPLATE` и `FAILURE_TEMPLATE`
+  - Инструкции для наказаний через state_patch (hp_delta, gold_delta, remove_items, memory_add, npc_update, add_npcs)
+  - Обновлена `turn_prompt` для подстановки `repeated_count`
+- src/app/app.rs: в `snapshot` подсчёт повторов через `history().count_repeated_action()`
+- src/app/session.rs, examples/ai_smoke.rs: добавлено поле `repeated_count: 0` в тестовые инициализаторы
 **Status:** done

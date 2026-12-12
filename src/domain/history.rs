@@ -102,6 +102,24 @@ impl History {
         &self.records[start..]
     }
 
+    /// Считает, сколько раз подряд игрок повторял одно и то же действие (по тексту).
+    /// Сравнивает последние ходы игрока: если последние N ходов идентичны — возвращает N.
+    pub fn count_repeated_action(&self, action_text: &str) -> usize {
+        let normalized = action_text.trim().to_lowercase();
+        let mut count = 0;
+        for record in self.records.iter().rev() {
+            if !record.is_player() {
+                break; // прерываем на ответе Мастера
+            }
+            if record.text().trim().to_lowercase() == normalized {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
+    }
+
     /// Записывает реплику; пустой текст и повтор той же роли в ту же минуту
     /// игнорируются. Возвращает `true`, если запись добавлена.
     pub fn push(&mut self, at: GameTime, role: TurnRole, text: &str) -> bool {

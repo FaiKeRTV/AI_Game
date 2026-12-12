@@ -135,6 +135,7 @@ mod tests {
             lang: Lang::Ru,
             outcome: None,
             genre: String::new(),
+            repeated_count: 0,
         }
     }
 
