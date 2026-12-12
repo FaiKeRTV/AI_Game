@@ -117,6 +117,8 @@ pub struct RawDiceRequest {
     pub reason: String,
     pub ability: Option<String>,
     pub dc: Option<u8>,
+    /// Требуется критический успех для этого действия.
+    pub requires_crit: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

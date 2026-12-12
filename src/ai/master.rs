@@ -91,6 +91,10 @@ pub struct DiceRequest {
     pub reason: String,
     pub ability: Ability,
     pub dc: u8,
+    /// Если true — действие настолько сложное (воскрешение, убийство гораздо сильнего врага
+    /// незаметно и т.п.), что оно может сработать ТОЛЬКО при критическом успехе (20 на кубе
+    /// или разница total - DC >= 10). Обычный успех считается провалом.
+    pub requires_crit: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -320,6 +324,7 @@ fn into_master_reply(reply: protocol::TurnReply) -> MasterReply {
                     .and_then(crate::rules::ability_from)
                     .unwrap_or(Ability::Wisdom),
                 dc: raw.dc.unwrap_or(12).clamp(1, 30),
+                requires_crit: raw.requires_crit,
             })
             .collect(),
     }

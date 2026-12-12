@@ -3,7 +3,7 @@
 //! ИИ не называет модификаторы: он лишь выбирает вид действия и цель.
 //! Всё остальное считается здесь и объясняется человекочитаемой причиной.
 
-use crate::domain::combat::action::ActionProposal;
+use crate::domain::combat::action::{ActionKind, ActionProposal, Zone};
 use crate::domain::combat::check::{CheckSpec, Modifier, ModifierSource};
 use crate::domain::combat::encounter::Encounter;
 use crate::domain::combat::scene::{Lighting, TerrainKind};
@@ -14,6 +14,42 @@ pub fn build_check(encounter: &Encounter, proposal: &ActionProposal) -> CheckSpe
     let target = proposal.target.and_then(|id| encounter.combatant(id));
 
     let mut spec = CheckSpec::new(proposal.ability, proposal.kind.base_dc());
+    
+    // Определяем, требуется ли критический успех
+    if proposal.requires_crit {
+        spec.requires_crit = true;
+    } else {
+        // Автоматически определяем "невозможные" действия:
+        // 1. Убийство незаметно врага, превосходящего по уровню на 5+
+        // 2. Использование силы воскрешения (если есть такая)
+        if let Some(target) = target {
+            let level_diff = i16::from(target.level()) - i16::from(
+                actor.map(|a| a.level()).unwrap_or(1)
+            );
+            // Убийство незаметно (grapple/shove/improvise) или прицельный удар в голову
+            // против гораздо сильнеего врага
+            if level_diff >= 5
+                && (proposal.kind == ActionKind::Захват
+                    || proposal.kind == ActionKind::Толчок
+                    || proposal.kind == ActionKind::Импровизация
+                    || (proposal.kind == ActionKind::ПрицельныйУдар
+                        && proposal.zone == Some(Zone::Голова)))
+            {
+                spec.requires_crit = true;
+            }
+        }
+        // Воскрешение через силу/предмет - проверяем по имени ресурса
+        if proposal.kind == ActionKind::ПрименитьСилу
+            || proposal.kind == ActionKind::ИспользоватьПредмет
+        {
+            if let Some(resource) = &proposal.resource {
+                let name = resource.name().to_lowercase();
+                if name.contains("воскрес") || name.contains("resurrect") || name.contains("raise dead") {
+                    spec.requires_crit = true;
+                }
+            }
+        }
+    }
 
     if let Some(zone) = proposal.zone {
         spec.add(Modifier::new(

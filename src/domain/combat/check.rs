@@ -62,6 +62,11 @@ pub struct CheckSpec {
     pub modifiers: Vec<Modifier>,
     pub advantage: bool,
     pub disadvantage: bool,
+    /// Если true — действие требует критического успеха (20 на кубе или total - DC >= 10).
+    /// Обычный успех (total >= DC, но не крит) считается провалом.
+    /// Используется для невозможных действий: воскрешение, убийство гораздо сильнеего врага
+    /// незаметно и т.п.
+    pub requires_crit: bool,
 }
 
 impl CheckSpec {
@@ -72,7 +77,13 @@ impl CheckSpec {
             modifiers: Vec::new(),
             advantage: false,
             disadvantage: false,
+            requires_crit: false,
         }
+    }
+
+    pub fn with_requires_crit(mut self, requires_crit: bool) -> Self {
+        self.requires_crit = requires_crit;
+        self
     }
 
     pub fn add(&mut self, modifier: Modifier) {

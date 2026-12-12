@@ -324,9 +324,23 @@ impl AiGameApp {
         self.pending_time_minutes = 0;
 
         let mut checks = Vec::new();
+        let mut xp_gained = 0u32;
         if !follow_up {
             for request in &reply.dice_requests {
-                checks.push(self.roll_dice(request));
+                let (success, detail) = self.roll_dice(request);
+                checks.push((success, detail));
+                // Каждая успешная проверка даёт 10 опыта
+                if success {
+                    xp_gained += 10;
+                }
+            }
+        }
+
+        // Начисляем XP за успешные проверки
+        if xp_gained > 0 {
+            if let Some(level) = self.state.character_mut().gain_xp(xp_gained) {
+                self.log.push_system(self.lang, &SystemEvent::LevelUp { level });
+                self.autosave_now();
             }
         }
 
@@ -380,21 +394,35 @@ impl AiGameApp {
     fn roll_dice(&mut self, request: &DiceRequest) -> (bool, String) {
         let modifier = self.state.character().modifier(request.ability);
         let result = checks::roll_check(self.state.rng_mut(), modifier, request.dc);
-        let verdict = if result.success() {
+        
+        // Проверяем, требуется ли критический успех для этого действия
+        let is_crit = result.roll == 20 || result.total - i16::from(request.dc) >= 10;
+        let success = if request.requires_crit {
+            is_crit
+        } else {
+            result.success()
+        };
+        
+        let verdict = if success {
             i18n::t(self.lang, Key::DiceSuccess)
         } else {
             i18n::t(self.lang, Key::DiceFailure)
         };
         let detail = format!(
-            "{} · d20={} {:+} = {} vs DC {}",
-            request.reason, result.roll, result.modifier, result.total, result.dc
+            "{} · d20={} {:+} = {} vs DC {}{}",
+            request.reason,
+            result.roll,
+            result.modifier,
+            result.total,
+            result.dc,
+            if request.requires_crit && !is_crit { " (требуется крит)" } else { "" }
         );
         self.log.push_note(format!(
             "{}: {detail} · {verdict}",
             i18n::t(self.lang, Key::DiceCheck)
         ));
         self.push_recent(format!("{}: {verdict}", request.reason));
-        (result.success(), detail)
+        (success, detail)
     }
 
     /// Генерация мира идёт в фоне: окно не замирает.
@@ -1462,6 +1490,7 @@ mod tests {
             ability: crate::domain::character::Ability::Dexterity,
             // d20 + модификатор не дотягивается до 30 — провал гарантирован.
             dc: 30,
+            requires_crit: false,
         }
     }
 
@@ -1546,6 +1575,7 @@ mod tests {
                     reason: "Взлом замка".to_owned(),
                     ability: crate::domain::character::Ability::Dexterity,
                     dc: 1,
+                    requires_crit: false,
                 }],
                 ..MasterReply::default()
             },

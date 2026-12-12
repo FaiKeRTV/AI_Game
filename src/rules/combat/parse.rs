@@ -37,6 +37,7 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
             resource: Some(ResourceRef::Заклинание { name }),
             damage_kind: kind,
             goal: text.to_owned(),
+            requires_crit: false,
         };
     }
 
@@ -50,6 +51,7 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
             resource: Some(ResourceRef::Предмет { name }),
             damage_kind: kind,
             goal: text.to_owned(),
+            requires_crit: false,
         };
     }
 
@@ -67,6 +69,7 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
             }),
             damage_kind: Some(kind),
             goal: text.to_owned(),
+            requires_crit: false,
         };
     }
 
@@ -82,6 +85,7 @@ pub fn parse(text: &str, actor: Uuid, encounter: &Encounter) -> ActionProposal {
             }),
             damage_kind: None,
             goal: text.to_owned(),
+            requires_crit: false,
         };
     }
 

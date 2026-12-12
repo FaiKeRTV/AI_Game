@@ -178,6 +178,11 @@ pub struct ActionProposal {
     pub resource: Option<ResourceRef>,
     pub damage_kind: Option<DamageKind>,
     pub goal: String,
+    /// Если true — действие требует критического успеха (например, убийство гораздо
+    /// сильнеего врага незаметно, использование силы воскрешения и т.п.).
+    /// В бою движок сам определяет это на основе контекста.
+    #[serde(default)]
+    pub requires_crit: bool,
 }
 
 impl ActionProposal {
@@ -268,6 +273,7 @@ impl ActionProposal {
             resource: None,
             damage_kind: None,
             goal: String::new(),
+            requires_crit: false,
         }
     }
 }

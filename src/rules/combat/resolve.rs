@@ -22,7 +22,7 @@ pub fn resolve(
     let ability_mod = actor.ability_mod(spec.ability);
     let total_mod = spec.total_modifier();
     let total = i16::from(roll) + i16::from(ability_mod) + i16::from(total_mod);
-    let grade = grade_for(roll, total, spec.dc);
+    let grade = grade_for(roll, total, spec.dc, spec.requires_crit);
 
     let mut conditions_applied = Vec::new();
     let damage = if grade.is_success() && proposal.kind.is_offensive() {
@@ -65,7 +65,7 @@ pub fn resolve(
     }
 }
 
-fn grade_for(roll: u8, total: i16, dc: u8) -> Grade {
+fn grade_for(roll: u8, total: i16, dc: u8, requires_crit: bool) -> Grade {
     if roll == 20 {
         return Grade::КритУспех;
     }
@@ -74,7 +74,7 @@ fn grade_for(roll: u8, total: i16, dc: u8) -> Grade {
     }
 
     let difference = total - i16::from(dc);
-    if difference >= 10 {
+    let base_grade = if difference >= 10 {
         Grade::КритУспех
     } else if difference >= 0 {
         Grade::Успех
@@ -84,7 +84,15 @@ fn grade_for(roll: u8, total: i16, dc: u8) -> Grade {
         Grade::Провал
     } else {
         Grade::КритПровал
+    };
+
+    // Если требуется критический успех, обычный успех и частичный успех считаются провалом
+    if requires_crit && !base_grade.is_crit() {
+        if base_grade.is_success() {
+            return Grade::Провал;
+        }
     }
+    base_grade
 }
 
 fn damage_for(
@@ -183,11 +191,11 @@ mod tests {
 
     #[test]
     fn grade_thresholds_are_monotonic() {
-        assert_eq!(grade_for(10, 22, 12), Grade::КритУспех);
-        assert_eq!(grade_for(10, 12, 12), Grade::Успех);
-        assert_eq!(grade_for(10, 9, 12), Grade::ЧастичныйУспех);
-        assert_eq!(grade_for(10, 5, 12), Grade::Провал);
-        assert_eq!(grade_for(10, 1, 12), Grade::КритПровал);
+        assert_eq!(grade_for(10, 22, 12, false), Grade::КритУспех);
+        assert_eq!(grade_for(10, 12, 12, false), Grade::Успех);
+        assert_eq!(grade_for(10, 9, 12, false), Grade::ЧастичныйУспех);
+        assert_eq!(grade_for(10, 5, 12, false), Grade::Провал);
+        assert_eq!(grade_for(10, 1, 12, false), Grade::КритПровал);
     }
 
     #[test]

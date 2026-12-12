@@ -20,3 +20,19 @@
 - src/app/session.rs: тестовый хелпер `context` теперь включает жанр
 - examples/ai_smoke.rs: пример обновлён для передачи жанра в `TurnContext`
 **Status:** done
+
+## 2026-12-10 21:30 — Переработана система действий: XP за успехи, критический успех для невозможных действий
+
+**Request:** Переработать систему действий: каждое успешное действие даёт 10 опыта, сложность действия спрашивается у ИИ мастера, невозможные действия (воскрешение, убийство сильнеего врага незаметно) возможны только при критическом успехе
+**Changes:**
+- src/ai/master.rs: добавлено поле `requires_crit` в `DiceRequest` для пометки невозможных действий
+- src/ai/protocol.rs: добавлено поле `requires_crit` в `RawDiceRequest` для парсинга ответа Мастера
+- src/ai/prompt.rs: обновлена JSON-схема и правила в `SYSTEM_TEMPLATE` с инструкцией использовать `requires_crit: true` для невозможных действий
+- src/domain/combat/check.rs: добавлено поле `requires_crit` в `CheckSpec`; метод `with_requires_crit`
+- src/rules/combat/resolve.rs: обновлена `grade_for` для проверки `requires_crit` — обычный успех считается провалом если требуется крит
+- src/rules/combat/modifiers.rs: автоматическое определение `requires_crit` в бою для убийства гораздо сильнеего врага незаметно (разница уровней 5+) и использования сил воскрешения
+- src/domain/combat/action.rs: добавлено поле `requires_crit` в `ActionProposal` с дефолтом `false`
+- src/rules/combat/parse.rs: инициализация `requires_crit: false` во всех конструкторах `ActionProposal`
+- src/app/app.rs: в `roll_dice` проверка `requires_crit` — успех только при крите; начисление 10 XP за каждую успешную проверку (не только в бою)
+- examples/ai_smoke.rs: обновлён тестовый `DiceRequest` с `requires_crit: false`
+**Status:** done
