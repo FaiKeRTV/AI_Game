@@ -86,11 +86,40 @@ pub struct RawNpcUpdate {
     pub status: Option<String>,
 }
 
+/// Внутренний тип для десериализации цели квеста: принимает строку или объект.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum RawObjectiveSpec {
+    String(String),
+    Object(ObjectiveSpec),
+}
+
+impl From<RawObjectiveSpec> for ObjectiveSpec {
+    fn from(raw: RawObjectiveSpec) -> Self {
+        match raw {
+            RawObjectiveSpec::String(text) => ObjectiveSpec {
+                text,
+                target: 1,
+            },
+            RawObjectiveSpec::Object(obj) => obj,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct RawQuestAdd {
     pub title: String,
+    #[serde(default, deserialize_with = "deserialize_objectives")]
     pub objectives: Vec<ObjectiveSpec>,
+}
+
+fn deserialize_objectives<'de, D>(deserializer: D) -> Result<Vec<ObjectiveSpec>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<RawObjectiveSpec> = Vec::deserialize(deserializer)?;
+    Ok(raw.into_iter().map(ObjectiveSpec::from).collect())
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -563,5 +592,48 @@ mod tests {
             parse_world("{\"premise\":\"x\"}").unwrap_err(),
             ProtocolError::EmptyWorld
         );
+    }
+
+    #[test]
+    fn quest_objectives_accept_string_format() {
+        // AI может вернуть цели как строки вместо объектов
+        let raw = r#"{
+            "narrative": "Принят квест.",
+            "state_patch": {
+                "quests_add": [{
+                    "title": "Найти следы",
+                    "objectives": ["Обыскать перевал", "Допросить путников"]
+                }]
+            }
+        }"#;
+        let reply = parse_turn(raw).expect("ответ разобран");
+        let patch = reply.state_patch.expect("патч есть").into_patch();
+        assert_eq!(patch.quests_add.len(), 1);
+        assert_eq!(patch.quests_add[0].objectives.len(), 2);
+        assert_eq!(patch.quests_add[0].objectives[0].text, "Обыскать перевал");
+        assert_eq!(patch.quests_add[0].objectives[0].target, 1);
+        assert_eq!(patch.quests_add[0].objectives[1].text, "Допросить путников");
+        assert_eq!(patch.quests_add[0].objectives[1].target, 1);
+    }
+
+    #[test]
+    fn quest_objectives_accept_mixed_format() {
+        // Смешанный формат: строки и объекты
+        let raw = r#"{
+            "narrative": "Принят квест.",
+            "state_patch": {
+                "quests_add": [{
+                    "title": "Смешанный",
+                    "objectives": ["Простая цель", {"text": "Сложная цель", "target": 3}]
+                }]
+            }
+        }"#;
+        let reply = parse_turn(raw).expect("ответ разобран");
+        let patch = reply.state_patch.expect("патч есть").into_patch();
+        assert_eq!(patch.quests_add[0].objectives.len(), 2);
+        assert_eq!(patch.quests_add[0].objectives[0].text, "Простая цель");
+        assert_eq!(patch.quests_add[0].objectives[0].target, 1);
+        assert_eq!(patch.quests_add[0].objectives[1].text, "Сложная цель");
+        assert_eq!(patch.quests_add[0].objectives[1].target, 3);
     }
 }

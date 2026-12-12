@@ -63,3 +63,12 @@
 - src/app/mod.rs: добавлен модуль `services` и реэкспорт `XpService`
 - src/app/panels/new_game.rs: исправлено clippy предупреждение `erasing_op` (убрано `5 * 0`)
 **Status:** done
+
+## 2026-12-13 16:45 — Исправление парсинга целей квестов: поддержка строкового формата
+
+**Request:** При генерации мира ИИ возвращал цели квестов как строки вместо объектов, что вызывало ошибку парсинга JSON
+**Changes:**
+- src/ai/protocol.rs: добавлен `RawObjectiveSpec` с `serde(untagged)` для принятия и строк, и объектов
+- src/ai/protocol.rs: кастомный десериализатор `deserialize_objectives` преобразует строки в `ObjectiveSpec{text, target: 1}`
+- src/ai/protocol.rs: добавлены тесты `quest_objectives_accept_string_format` и `quest_objectives_accept_mixed_format`
+**Status:** done
