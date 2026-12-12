@@ -21,6 +21,8 @@ Thumbs.db
 /tmp/
 /dist/
 /build/
+/.clinerules
+/.continue
 
 # Cargo
 **/Cargo.toml.orig

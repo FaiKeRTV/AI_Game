@@ -16,6 +16,7 @@ use super::memory::Memory;
 use super::patch::{PatchReject, StatePatch};
 use super::powers::Powers;
 use super::time::GameTime;
+use crate::i18n::Lang;
 use crate::rules::SeededRng;
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -43,7 +44,14 @@ pub struct GameState {
     /// соблюдения сеттинга Мастером (фэнтези, киберпанк, пост-апокалипсис и т.д.).
     #[serde(default)]
     genre: String,
+    /// Язык контента кампании (отдельно от языка UI). Задаётся при создании мира.
+    #[serde(default = "default_content_lang")]
+    content_lang: Lang,
     rng: SeededRng,
+}
+
+fn default_content_lang() -> Lang {
+    Lang::Ru
 }
 
 impl GameState {
@@ -63,6 +71,7 @@ impl GameState {
             time: GameTime::start(),
             location: DEFAULT_LOCATION.to_owned(),
             genre: String::new(),
+            content_lang: Lang::Ru,
             rng: SeededRng::new(0),
         };
         state.recompute_equipment();
@@ -206,6 +215,16 @@ impl GameState {
     /// Устанавливает жанр кампании. Вызывается один раз при создании мира.
     pub(crate) fn set_genre(&mut self, genre: impl Into<String>) {
         self.genre = genre.into();
+    }
+
+    /// Возвращает язык контента кампании.
+    pub fn content_lang(&self) -> Lang {
+        self.content_lang
+    }
+
+    /// Устанавливает язык контента кампании. Вызывается один раз при создании мира.
+    pub(crate) fn set_content_lang(&mut self, lang: Lang) {
+        self.content_lang = lang;
     }
 
     /// Единственный путь мутации состояния извне движка.

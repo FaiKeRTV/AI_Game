@@ -271,7 +271,7 @@ fn show_summary(ui: &mut egui::Ui, lang: Lang, state: &mut NewGameState) -> Opti
         i18n::t(lang, Key::StatusLevel),
         i18n::t(lang, Key::StatusAc),
         state.class.base_ac(),
-        20 + 3 + 5 * 0  // база 20 + уровень*3 + CON*5 (при CON=0)
+        20 + 3  // база 20 + уровень*3 + CON*5 (при CON=0)
     ));
     ui.weak(i18n::t(lang, Key::CreationStatsZero));
 

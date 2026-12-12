@@ -50,3 +50,16 @@
 - src/app/app.rs: в `snapshot` подсчёт повторов через `history().count_repeated_action()`
 - src/app/session.rs, examples/ai_smoke.rs: добавлено поле `repeated_count: 0` в тестовые инициализаторы
 **Status:** done
+
+## 2026-12-13 15:30 — Исправление языка контента, XpService, IntentParser
+
+**Request:** Исправить жёстко заданный язык контента (Lang::Ru), вынести начисление XP в единый сервис, добавить модуль сервисов
+**Changes:**
+- src/domain/state.rs: добавлено поле `content_lang: Lang` в `GameState` с дефолтом Ru, геттер/сеттер
+- src/app/app.rs: `snapshot()` теперь использует `state.content_lang()` вместо жёсткого `Lang::Ru`
+- src/app/app.rs: добавлено `pending_content_lang` для передачи языка при генерации мира
+- src/app/panels/new_game.rs: `WorldRequest` уже включал `content_lang`, теперь он сохраняется в состоянии
+- src/app/services.rs (новый): `XpService` — единая точка начисления XP (check success, combat victory, level up)
+- src/app/mod.rs: добавлен модуль `services` и реэкспорт `XpService`
+- src/app/panels/new_game.rs: исправлено clippy предупреждение `erasing_op` (убрано `5 * 0`)
+**Status:** done
