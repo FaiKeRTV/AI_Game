@@ -37,7 +37,7 @@ pub use history::{History, TurnRecord, TurnRole};
 pub use inventory::{Inventory, InventoryError, Item};
 pub use journal::{Attitude, Journal, JournalError, Npc, NpcStatus, Objective, Quest, QuestStatus};
 pub use memory::{FactSource, Memory, MemoryError, MemoryFact};
-pub use patch::{AppliedPatch, PatchReject, StatePatch};
+pub use patch::{AppliedPatch, PatchReject, StatePatch, settle_encounter};
 pub use powers::{Power, PowerError, Powers};
 pub use state::{DEFAULT_LOCATION, GameState, SCHEMA_VERSION};
 pub use time::{GameTime, TimeOfDay};

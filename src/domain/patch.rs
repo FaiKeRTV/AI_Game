@@ -753,7 +753,7 @@ const MAX_AUTO_STEPS: u16 = 64;
 
 /// Закрывает бой: опыт, дневник и событие; завершённый `Encounter` остаётся
 /// в состоянии, чтобы UI показал итог и боевой лог.
-fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Vec<SystemEvent>) {
+pub fn settle_encounter(state: &mut GameState, encounter: Encounter, events: &mut Vec<SystemEvent>) {
     if let Some(outcome) = encounter.outcome() {
         let rounds = encounter.round();
         let location = state.location().to_owned();

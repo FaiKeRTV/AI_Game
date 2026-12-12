@@ -1,14 +1,18 @@
-﻿//! Слой представления на egui/eframe.
+//! Слой представления на egui/eframe.
 //
-// мя файла зафиксировано структурой модулей в §3 плана: pp/app.rs.
+// Имя файла зафиксировано структурой модулей в §3 плана: `app/app.rs`.
 #[allow(clippy::module_inception)]
 pub mod app;
 pub mod autosave;
+pub mod ai_context;
+pub mod combat_service;
 pub mod demo;
 pub mod focus;
+pub mod intent_parser;
 pub mod log;
 pub mod markers;
 pub mod panels;
+pub mod reply_processor;
 pub mod services;
 pub mod session;
 pub mod text;
