@@ -1,7 +1,5 @@
 //! Сервис боя: обработка боевых действий, синхронизация лога, запрос нарратива.
 
-use crate::ai::{TurnContext, CheckOutcome};
-use crate::app::ai_context::combat_context;
 use crate::domain::{ActionProposal, GameState, Side, SystemEvent};
 use crate::domain::events::CombatEvent;
 use crate::domain::patch::{StatePatch, settle_encounter};
@@ -41,7 +39,7 @@ pub fn submit_combat(
     });
 
     // Синхронизируем лог
-    let combat_events = sync_combat_log(state, from);
+    let _combat_events = sync_combat_log(state, from);
 
     let acted = state
         .encounter()
@@ -52,7 +50,7 @@ pub fn submit_combat(
             ..StatePatch::default()
         }));
         // Ответ врагов отыгрывается сразу
-        let (auto_sys_events, auto_combat_events) = auto_turns(state);
+        let (auto_sys_events, _auto_combat_events) = auto_turns(state);
         events.extend(auto_sys_events);
         let new_from = state.encounter().map(|e| e.log().len()).unwrap_or(0);
         let _ = sync_combat_log(state, new_from);
@@ -63,10 +61,7 @@ pub fn submit_combat(
 
 /// Применяет патч и возвращает системные события.
 pub fn apply_patch(state: &mut GameState, patch: StatePatch) -> Vec<SystemEvent> {
-    match state.apply(patch) {
-        Ok(events) => events,
-        Err(_rejects) => Vec::new(),
-    }
+    state.apply(patch).unwrap_or_default()
 }
 
 /// Отыгрывает очередь врагов по фолбэку.
@@ -141,7 +136,7 @@ pub fn sync_combat_log(
         .iter()
         .map(|(id, name, _)| (*id, name.clone()))
         .collect();
-    let name_of = |id: Uuid| {
+    let _name_of = |id: Uuid| {
         names
             .iter()
             .find(|(combatant_id, _)| *combatant_id == id)
@@ -169,9 +164,8 @@ pub fn sync_combat_log(
     }
 
     // Начисляем XP за успешные проверки (10 XP за каждую)
-    use crate::app::services::XpService;
     for _ in 0..successful_checks {
-        if let Some(level) = state.character_mut().gain_xp(10) {
+        if let Some(_level) = state.character_mut().gain_xp(10) {
             // XP события уже добавлены через apply_patch в вызывающем коде
         }
     }

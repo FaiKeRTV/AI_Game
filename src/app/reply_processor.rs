@@ -6,7 +6,7 @@ use crate::app::combat_service::apply_patch;
 use crate::app::services::XpService;
 use crate::domain::{GameState, SystemEvent};
 use crate::domain::patch::StatePatch;
-use crate::rules::checks::{roll_check, CheckResult};
+use crate::rules::checks::roll_check;
 
 /// Обрабатывает ответ Мастера: применяет патч, бросает кубы, запрашивает последствия.
 pub fn handle_reply(
@@ -41,10 +41,10 @@ pub fn handle_reply(
     for request in &reply.dice_requests {
         let (success, detail) = roll_dice(state, request);
         checks.push((success, detail));
-        if success {
-            if let Some(level) = XpService::award_check_success(state, 1) {
-                events.extend(XpService::handle_level_up(state, level));
-            }
+        if success
+            && let Some(level) = XpService::award_check_success(state, 1)
+        {
+            events.extend(XpService::handle_level_up(state, level));
         }
     }
 
