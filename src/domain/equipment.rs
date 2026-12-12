@@ -204,6 +204,13 @@ pub struct EquipItem {
     /// Вес предмета (учитывается для общего веса персонажа, но не для грузоподъёмности сумки).
     #[serde(default)]
     weight: f32,
+    /// Изучена ли вещь (скрыты ли её модификаторы).
+    #[serde(default = "default_identified")]
+    identified: bool,
+}
+
+fn default_identified() -> bool {
+    true
 }
 
 impl EquipItem {
@@ -234,6 +241,37 @@ impl EquipItem {
             history: history.into(),
             restricted_to,
             weight,
+            identified: true,
+        })
+    }
+
+    /// Создаёт неизученную вещь (модификаторы скрыты до идентификации).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_unidentified(
+        name: impl Into<String>,
+        slot: Slot,
+        rarity: Rarity,
+        unique: bool,
+        description: impl Into<String>,
+        history: impl Into<String>,
+        restricted_to: Vec<Class>,
+        weight: f32,
+    ) -> Result<Self, EquipmentError> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(EquipmentError::EmptyName);
+        }
+        Ok(Self {
+            name,
+            slot,
+            rarity,
+            unique,
+            modifiers: Vec::new(),
+            description: description.into(),
+            history: history.into(),
+            restricted_to,
+            weight,
+            identified: false,
         })
     }
 
@@ -298,7 +336,128 @@ impl EquipItem {
     }
 
     pub fn modifiers(&self) -> &[StatModifier] {
+        if self.identified {
+            &self.modifiers
+        } else {
+            &[]
+        }
+    }
+
+    pub fn all_modifiers(&self) -> &[StatModifier] {
         &self.modifiers
+    }
+
+    pub fn is_identified(&self) -> bool {
+        self.identified
+    }
+
+    /// Сложность идентификации в зависимости от редкости.
+    fn identification_dc(&self) -> u8 {
+        match self.rarity {
+            Rarity::Common => 10,
+            Rarity::Uncommon => 12,
+            Rarity::Rare => 14,
+            Rarity::Epic => 16,
+            Rarity::Legendary => 18,
+            Rarity::Unique => 20,
+        }
+    }
+
+    /// Пытается идентифицировать вещь.
+    /// Возвращает true, если идентификация прошла успешно.
+    pub fn identify(&mut self, rng: &mut impl crate::rules::Rng) -> bool {
+        if self.identified {
+            return true;
+        }
+        let dc = self.identification_dc() as u32;
+        // Бросок 1d20 + интеллект (пока используем 0, позже можно добавить модификатор)
+        let roll = rng.range(1, 21);
+        if roll >= dc {
+            self.identified = true;
+            self.generate_random_modifiers(rng);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Генерирует случайные модификаторы на основе редкости.
+    fn generate_random_modifiers(&mut self, rng: &mut impl crate::rules::Rng) {
+        use crate::domain::character::Ability;
+        
+        let _ = self.rarity.modifier_bounds();
+        let num_modifiers = match self.rarity {
+            Rarity::Common => 1,
+            Rarity::Uncommon => rng.range(1, 3) as usize, // 1-2
+            Rarity::Rare => rng.range(1, 4) as usize,     // 1-3
+            Rarity::Epic => rng.range(2, 4) as usize,     // 2-3
+            Rarity::Legendary => rng.range(2, 5) as usize, // 2-4
+            Rarity::Unique => rng.range(3, 5) as usize,   // 3-4
+        };
+
+        let mut abilities: Vec<Ability> = Ability::ALL.to_vec();
+        // Перемешиваем способности
+        for i in (1..abilities.len()).rev() {
+            let j = rng.range(0, (i + 1) as u32) as usize;
+            abilities.swap(i, j);
+        }
+
+        for _ in 0..num_modifiers {
+            if abilities.is_empty() {
+                break;
+            }
+            let ability = abilities.pop().unwrap();
+            let (min, max) = self.rarity.modifier_bounds();
+            let min_u = min as u32;
+            let max_u = (max + 1) as u32;
+            let amount = rng.range(min_u, max_u) as i8;
+            
+            // Для уникальных предметов нужен и бонус, и дебафф
+            if self.unique {
+                // Простая логика: первая половина положительная, вторая отрицательная
+                if self.modifiers.iter().filter(|m| m.amount > 0).count() >= num_modifiers / 2 {
+                    // Принудительно делаем отрицательным, если бонусов достаточно
+                    // но не превышаем лимиты
+                }
+            }
+            
+            self.modifiers.push(StatModifier::new(ability, amount));
+        }
+
+        // Для уникальных предметов гарантируем наличие и бонуса, и изъяна
+        if self.unique {
+            self.ensure_unique_has_bonus_and_flaw(rng);
+        }
+    }
+
+    /// Гарантирует, что у уникального предмета есть и бонус, и изъян.
+    fn ensure_unique_has_bonus_and_flaw(&mut self, rng: &mut impl crate::rules::Rng) {
+        let has_bonus = self.modifiers.iter().any(|m| m.amount > 0);
+        let has_flaw = self.modifiers.iter().any(|m| m.amount < 0);
+        
+        if !has_bonus && !self.modifiers.is_empty() {
+            // Делаем первый модификатор положительным
+            self.modifiers[0].amount = self.modifiers[0].amount.abs().max(1);
+        }
+        if !has_flaw && self.modifiers.len() > 1 {
+            // Делаем последний модификатор отрицательным
+            let last = self.modifiers.len() - 1;
+            self.modifiers[last].amount = -self.modifiers[last].amount.abs().max(1);
+        } else if !has_flaw && self.modifiers.len() == 1 {
+            // Если только один модификатор, добавляем второй отрицательный
+            let (_min, max) = self.rarity.modifier_bounds();
+            let ability = match rng.range(0, 6) {
+                0 => Ability::Strength,
+                1 => Ability::Dexterity,
+                2 => Ability::Constitution,
+                3 => Ability::Intelligence,
+                4 => Ability::Wisdom,
+                _ => Ability::Charisma,
+            };
+            let max_abs = max.abs().max(1) as u32;
+            let amount = -(rng.range(1, max_abs + 1) as i8);
+            self.modifiers.push(StatModifier::new(ability, amount));
+        }
     }
 
     pub fn description(&self) -> &str {
@@ -647,5 +806,140 @@ mod tests {
         assert_eq!(slot_from_name("Деревянный щит"), Some(Slot::OffHand));
         assert_eq!(slot_from_name("Кольцо ловкача"), Some(Slot::Ring));
         assert_eq!(slot_from_name("Кусок хлеба"), None);
+    }
+
+    #[test]
+    fn unidentified_item_hides_modifiers() {
+        let item = EquipItem::new_unidentified(
+            "Таинственный меч",
+            Slot::MainHand,
+            Rarity::Rare,
+            false,
+            "Старый ржавый меч",
+            "Найден в подвале",
+            Vec::new(),
+            2.0,
+        )
+        .expect("вещь создана");
+        
+        assert!(!item.is_identified());
+        assert!(item.modifiers().is_empty()); // модификаторы скрыты
+        // all_modifiers тоже пуст, так как генерация происходит только при идентификации
+        assert!(item.all_modifiers().is_empty());
+    }
+
+    #[test]
+    fn unidentified_item_can_be_identified() {
+        use crate::rules::FixedRng;
+        let mut item = EquipItem::new_unidentified(
+            "Таинственный меч",
+            Slot::MainHand,
+            Rarity::Common,
+            false,
+            "Простой меч",
+            "",
+            Vec::new(),
+            2.0,
+        )
+        .expect("вещь создана");
+        
+        assert!(!item.is_identified());
+        
+        // Используем FixedRng с гарантированным успехом (бросок 20)
+        let mut rng = FixedRng::new([20]);
+        let success = item.identify(&mut rng);
+        
+        assert!(success);
+        assert!(item.is_identified());
+        assert!(!item.modifiers().is_empty()); // модификаторы сгенерированы
+    }
+
+    #[test]
+    fn identified_item_generates_modifiers_by_rarity() {
+        use crate::rules::FixedRng;
+        
+        // Common: 1 модификатор
+        let mut common = EquipItem::new_unidentified(
+            "Common",
+            Slot::MainHand,
+            Rarity::Common,
+            false,
+            "",
+            "",
+            Vec::new(),
+            1.0,
+        ).unwrap();
+        let mut rng = FixedRng::new([20]); // гарантированная успеха
+        common.identify(&mut rng);
+        assert_eq!(common.modifiers().len(), 1);
+        
+        // Rare: 1-3 модификатора
+        let mut rare = EquipItem::new_unidentified(
+            "Rare",
+            Slot::MainHand,
+            Rarity::Rare,
+            false,
+            "",
+            "",
+            Vec::new(),
+            1.0,
+        ).unwrap();
+        let mut rng = FixedRng::new([20, 20, 20]); // успеха + генерация
+        rare.identify(&mut rng);
+        assert!(rare.modifiers().len() >= 1 && rare.modifiers().len() <= 3);
+        
+        // Legendary: 2-4 модификатора
+        let mut legendary = EquipItem::new_unidentified(
+            "Legendary",
+            Slot::MainHand,
+            Rarity::Legendary,
+            false,
+            "",
+            "",
+            Vec::new(),
+            1.0,
+        ).unwrap();
+        let mut rng = FixedRng::new([20, 20, 20, 20]);
+        legendary.identify(&mut rng);
+        assert!(legendary.modifiers().len() >= 2 && legendary.modifiers().len() <= 4);
+    }
+
+    #[test]
+    fn unique_item_has_bonus_and_flaw() {
+        use crate::rules::FixedRng;
+        let mut unique = EquipItem::new_unidentified(
+            "Unique",
+            Slot::MainHand,
+            Rarity::Unique,
+            true,
+            "",
+            "",
+            Vec::new(),
+            1.0,
+        ).unwrap();
+        let mut rng = FixedRng::new([20, 20, 20, 20, 20]);
+        unique.identify(&mut rng);
+        
+        assert!(unique.is_identified());
+        let has_bonus = unique.modifiers().iter().any(|m| m.amount > 0);
+        let has_flaw = unique.modifiers().iter().any(|m| m.amount < 0);
+        assert!(has_bonus, "уникальный предмет должен иметь бонус");
+        assert!(has_flaw, "уникальный предмет должен иметь изъян");
+    }
+
+    #[test]
+    fn identification_dc_scales_with_rarity() {
+        let common = EquipItem::new_unidentified("C", Slot::MainHand, Rarity::Common, false, "", "", Vec::new(), 1.0).unwrap();
+        let uncommon = EquipItem::new_unidentified("U", Slot::MainHand, Rarity::Uncommon, false, "", "", Vec::new(), 1.0).unwrap();
+        let rare = EquipItem::new_unidentified("R", Slot::MainHand, Rarity::Rare, false, "", "", Vec::new(), 1.0).unwrap();
+        let epic = EquipItem::new_unidentified("E", Slot::MainHand, Rarity::Epic, false, "", "", Vec::new(), 1.0).unwrap();
+        let legendary = EquipItem::new_unidentified("L", Slot::MainHand, Rarity::Legendary, false, "", "", Vec::new(), 1.0).unwrap();
+        let unique = EquipItem::new_unidentified("U", Slot::MainHand, Rarity::Unique, false, "", "", Vec::new(), 1.0).unwrap();
+        
+        assert!(common.identification_dc() < uncommon.identification_dc());
+        assert!(uncommon.identification_dc() < rare.identification_dc());
+        assert!(rare.identification_dc() < epic.identification_dc());
+        assert!(epic.identification_dc() < legendary.identification_dc());
+        assert!(legendary.identification_dc() < unique.identification_dc());
     }
 }
