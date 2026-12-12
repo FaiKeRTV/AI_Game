@@ -34,6 +34,7 @@ use crate::domain::{
     ActionProposal, Character, CharacterBuild, Class, GameState, Inventory, PatchReject, Side,
     SystemEvent, TurnRole,
 };
+use crate::domain::events::CombatEvent;
 use crate::i18n::{self, Key, Lang};
 use crate::persistence::AppPaths;
 use crate::rules::checks;
@@ -337,11 +338,11 @@ impl AiGameApp {
         }
 
         // Начисляем XP за успешные проверки
-        if xp_gained > 0 {
-            if let Some(level) = self.state.character_mut().gain_xp(xp_gained) {
-                self.log.push_system(self.lang, &SystemEvent::LevelUp { level });
-                self.autosave_now();
-            }
+        if xp_gained > 0
+            && let Some(level) = self.state.character_mut().gain_xp(xp_gained)
+        {
+            self.log.push_system(self.lang, &SystemEvent::LevelUp { level });
+            self.autosave_now();
         }
 
         for id in std::mem::take(&mut self.pending_fact_ids) {
@@ -679,31 +680,62 @@ impl AiGameApp {
             self.seen_combat_events = 0;
             return;
         };
-        let events = encounter.log();
-        if events.len() < self.seen_combat_events {
+        // Клонируем нужные данные, чтобы отпустить заимствование encounter
+        let events: Vec<CombatEvent> = encounter.log().to_vec();
+        let combatants: Vec<(Uuid, String, Side)> = encounter
+            .combatants()
+            .iter()
+            .map(|c| (c.id(), c.name().to_owned(), c.side()))
+            .collect();
+        let log_len = events.len();
+        if log_len < self.seen_combat_events {
             self.seen_combat_events = 0;
         }
-        if events.len() == self.seen_combat_events {
+        if log_len == self.seen_combat_events {
             return;
         }
 
-        let names: Vec<(Uuid, String)> = encounter
-            .combatants()
+        // Строим name_of из склонированных данных
+        let names: Vec<(Uuid, String)> = combatants
             .iter()
-            .map(|combatant| (combatant.id(), combatant.name().to_owned()))
+            .map(|(id, name, _)| (*id, name.clone()))
             .collect();
         let name_of = |id: Uuid| {
             names
                 .iter()
-                .find(|(combatant, _)| *combatant == id)
+                .find(|(combatant_id, _)| *combatant_id == id)
                 .map(|(_, name)| name.clone())
                 .unwrap_or_default()
         };
 
+        // Находим ID игрока
+        let player_id = combatants
+            .iter()
+            .find(|(_, _, side)| *side == Side::Игрок)
+            .map(|(id, _, _)| *id);
+
+        // Собираем успешные проверки игрока
+        let mut successful_checks = 0u32;
         for event in &events[self.seen_combat_events..] {
             self.log.push_combat(self.lang, event, &name_of);
+
+            if let Some(pid) = player_id
+                && let CombatEvent::Check { actor, grade, .. } = event
+                && *actor == pid
+                && grade.is_success()
+            {
+                successful_checks += 1;
+            }
         }
-        self.seen_combat_events = events.len();
+
+        // Начисляем XP за успешные проверки (10 XP за каждую)
+        for _ in 0..successful_checks {
+            if let Some(level) = self.state.character_mut().gain_xp(10) {
+                self.log.push_system(self.lang, &SystemEvent::LevelUp { level });
+            }
+        }
+
+        self.seen_combat_events = log_len;
     }
 
     /// Принудительно завершает бой исходом «прерван»: итог уходит в ленту,
