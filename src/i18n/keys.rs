@@ -1,7 +1,7 @@
-//! Полный список строк интерфейса.
+﻿//! РџРѕР»РЅС‹Р№ СЃРїРёСЃРѕРє СЃС‚СЂРѕРє РёРЅС‚РµСЂС„РµР№СЃР°.
 //!
-//! Полнота таблиц гарантируется компилятором: `ru::tr` и `en::tr`
-//! содержат `match` без ветки `_`.
+//! РџРѕР»РЅРѕС‚Р° С‚Р°Р±Р»РёС† РіР°СЂР°РЅС‚РёСЂСѓРµС‚СЃСЏ РєРѕРјРїРёР»СЏС‚РѕСЂРѕРј: `ru::tr` Рё `en::tr`
+//! СЃРѕРґРµСЂР¶Р°С‚ `match` Р±РµР· РІРµС‚РєРё `_`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -23,7 +23,7 @@ pub enum Key {
     NewGame,
     Continue,
     Quit,
-    // Панели и подписи.
+    // РџР°РЅРµР»Рё Рё РїРѕРґРїРёСЃРё.
     PanelCharacter,
     PanelPowers,
     Conditions,
@@ -43,7 +43,14 @@ pub enum Key {
     AbilityIntelligence,
     AbilityWisdom,
     AbilityCharisma,
-    // Время суток.
+    // Подсказки для характеристик (тоолтипы).
+    AbilityStrengthTooltip,
+    AbilityDexterityTooltip,
+    AbilityConstitutionTooltip,
+    AbilityIntelligenceTooltip,
+    AbilityWisdomTooltip,
+    AbilityCharismaTooltip,
+    // Р’СЂРµРјСЏ СЃСѓС‚РѕРє.
     TimeNight,
     TimeDawn,
     TimeMorning,
@@ -51,7 +58,7 @@ pub enum Key {
     TimeDay,
     TimeSunset,
     TimeEvening,
-    // Ввод и Мастер.
+    // Р’РІРѕРґ Рё РњР°СЃС‚РµСЂ.
     InputPlaceholder,
     SendTurn,
     RetryTurn,
@@ -61,7 +68,7 @@ pub enum Key {
     Suggested,
     EmptyLog,
     EarlierTurns,
-    // Бой.
+    // Р‘РѕР№.
     CombatRound,
     CombatCurrent,
     CombatPlayerTurn,
@@ -84,7 +91,7 @@ pub enum Key {
     CombatForceEnd,
     CombatForceEndConfirm,
     CombatAborted,
-    // События боя.
+    // РЎРѕР±С‹С‚РёСЏ Р±РѕСЏ.
     EventAttack,
     EventHit,
     EventMiss,
@@ -94,7 +101,7 @@ pub enum Key {
     EventTurnEnded,
     EventDown,
     EventCombatFinished,
-    // Журнал.
+    // Р–СѓСЂРЅР°Р».
     JournalWindow,
     JournalQuests,
     JournalNpcs,
@@ -120,7 +127,7 @@ pub enum Key {
     NpcDead,
     NpcMissing,
     ObjectiveProgress,
-    // Кодекс.
+    // РљРѕРґРµРєСЃ.
     CodexBook,
     CodexSearch,
     CodexAll,
@@ -139,7 +146,7 @@ pub enum Key {
     AskPrompt,
     CodexEmpty,
     CodexFirstSeen,
-    // Системные события.
+    // РЎРёСЃС‚РµРјРЅС‹Рµ СЃРѕР±С‹С‚РёСЏ.
     EventTimeAdvanced,
     EventMovedTo,
     EventGoldChanged,
@@ -156,12 +163,12 @@ pub enum Key {
     EventCombatStarted,
     EventCombatEnded,
     EventCombatRejected,
-    // Уведомления.
+    // РЈРІРµРґРѕРјР»РµРЅРёСЏ.
     ToastAutosaved,
     ToastSaveFailed,
     ToastCombatStarted,
     CloseButton,
-    // Фаза 4: новая игра, настройки и проверки.
+    // Р¤Р°Р·Р° 4: РЅРѕРІР°СЏ РёРіСЂР°, РЅР°СЃС‚СЂРѕР№РєРё Рё РїСЂРѕРІРµСЂРєРё.
     NewGameGenre,
     NewGameEra,
     NewGameTone,
@@ -180,7 +187,7 @@ pub enum Key {
     DiceCheck,
     DiceSuccess,
     DiceFailure,
-    // Фаза характеристик: создание персонажа, снаряжение и очки.
+    // Р¤Р°Р·Р° С…Р°СЂР°РєС‚РµСЂРёСЃС‚РёРє: СЃРѕР·РґР°РЅРёРµ РїРµСЂСЃРѕРЅР°Р¶Р°, СЃРЅР°СЂСЏР¶РµРЅРёРµ Рё РѕС‡РєРё.
     CreationName,
     CreationClass,
     CreationWorld,
@@ -212,7 +219,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 193] = [
+    pub const ALL: [Key; 199] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -406,5 +413,15 @@ impl Key {
         Key::UnspentPoints,
         Key::AllocatePoint,
         Key::SlotEmpty,
+    // Подсказки для характеристик (тоолтипы).
+    Key::AbilityStrengthTooltip,
+    Key::AbilityDexterityTooltip,
+    Key::AbilityConstitutionTooltip,
+    Key::AbilityIntelligenceTooltip,
+    Key::AbilityWisdomTooltip,
+    Key::AbilityCharismaTooltip,
     ];
 }
+
+
+

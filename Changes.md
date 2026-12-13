@@ -11,3 +11,12 @@ ew_unidentified(); методы identify(), is_identified(), identification_dc()
 - Тесты: 8 новых тестов для equipment, 4 новых теста для inventory
 
 **Status:** done
+
+## 2026-12-13 19:35 — Fix missing Key enum variants for ability tooltips
+
+**Request:** Fix compilation errors: Key enum was missing Ability*Tooltip variants used in character panel and i18n translations
+
+**Changes:**
+- src/i18n/keys.rs: added 6 missing enum variants (AbilityStrengthTooltip, AbilityDexterityTooltip, AbilityConstitutionTooltip, AbilityIntelligenceTooltip, AbilityWisdomTooltip, AbilityCharismaTooltip); updated ALL array size from 193 to 199
+
+**Status:** done
