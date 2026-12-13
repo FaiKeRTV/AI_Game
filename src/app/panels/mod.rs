@@ -7,6 +7,7 @@ pub mod combat;
 pub mod input;
 pub mod inventory;
 pub mod journal;
+pub mod main_menu;
 pub mod narrative;
 pub mod new_game;
 pub mod settings;
@@ -26,6 +27,7 @@ mod tests {
             include_str!("input.rs"),
             include_str!("inventory.rs"),
             include_str!("journal.rs"),
+            include_str!("main_menu.rs"),
             include_str!("narrative.rs"),
             include_str!("new_game.rs"),
             include_str!("settings.rs"),

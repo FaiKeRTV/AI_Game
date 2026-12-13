@@ -166,6 +166,13 @@ pub fn tr(key: Key) -> &'static str {
         Key::NewGameStart => "Start",
         Key::NewGameDemo => "Demo campaign",
         Key::Cancel => "Discard",
+        // Main menu.
+        Key::MainMenuTitle => "AI_Game",
+        Key::MainMenuSubtitle => "A text DND adventure with an AI Dungeon Master",
+        Key::MainMenuContinue => "Continue",
+        Key::MainMenuNewGame => "New Game",
+        Key::MainMenuSettings => "Settings",
+        Key::MainMenuExit => "Exit",
         Key::SettingsBaseUrl => "API base URL",
         Key::SettingsApiKey => "API key",
         Key::SettingsModel => "Model",

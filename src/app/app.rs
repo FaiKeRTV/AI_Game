@@ -19,12 +19,13 @@ use crate::app::panels::codex::CodexState;
 use crate::app::panels::combat::CombatState;
 use crate::app::panels::input::{InputAction, InputState};
 use crate::app::panels::journal::{JournalAction, JournalState, JournalTab};
+use crate::app::panels::main_menu::{MainMenuAction, MainMenuState};
 use crate::app::panels::new_game::{NewGameAction, NewGameState};
 use crate::app::panels::settings::{SettingsAction, SettingsState};
 use crate::app::panels::spellbook::SpellbookState;
 use crate::app::panels::{
-    character, codex, combat, input, inventory, journal, narrative, new_game, settings, spellbook,
-    status_bar, time_panel,
+    character, codex, combat, input, inventory, journal, main_menu, narrative, new_game, settings,
+    spellbook, status_bar, time_panel,
 };
 use crate::app::session::Session;
 use crate::app::theme;
@@ -73,6 +74,7 @@ pub struct AiGameApp {
     /// Язык контента кампании, ожидающий черновик мира.
     pending_content_lang: Option<Lang>,
     settings: SettingsState,
+    main_menu: MainMenuState,
     suggestions: Vec<String>,
     autosave: Autosave,
     seen_combat_events: usize,
@@ -119,16 +121,13 @@ impl AiGameApp {
         let master = build_master(&config);
         let autosave = Autosave::fs(&paths);
 
-        let restored = autosave.load();
-        let (state, log, suggestions, recent_turns) = match restored {
-            Some(state) => {
-                let (log, recent) = restore_history(&state, lang);
-                (state, log, Vec::new(), recent)
-            }
-            None => {
-                let (state, log, suggestions) = demo_start();
-                (state, log, suggestions, Vec::new())
-            }
+        // Check if there's a save to show "Continue" button
+        let has_save = autosave.load().is_some();
+
+        // Don't load game yet - wait for user to choose from main menu
+        let (state, log, suggestions, recent_turns) = {
+            let (state, log, suggestions) = demo_start();
+            (state, log, suggestions, Vec::new())
         };
 
         let mut toasts = Toasts::default();
@@ -165,6 +164,7 @@ impl AiGameApp {
             awaiting_outcome: false,
             pending_checks: Vec::new(),
             pending_time_minutes: 0,
+            main_menu: MainMenuState::new(has_save),
         }
     }
 
@@ -218,6 +218,7 @@ impl AiGameApp {
         self.journal.open = false;
         self.codex.open = false;
         self.new_game.open = false;
+        self.main_menu.open = false;
         self.input.focus();
         self.autosave_now();
     }
@@ -257,6 +258,7 @@ impl AiGameApp {
         self.codex.open = false;
         self.new_game.open = false;
         self.new_game.busy = false;
+        self.main_menu.open = false;
         self.input.focus();
         self.autosave_now();
     }
@@ -761,6 +763,53 @@ impl AiGameApp {
     }
 
     fn windows(&mut self, ctx: &egui::Context) {
+        // Handle main menu first - if open, don't show other windows
+        if let Some(action) = main_menu::show(
+            ctx,
+            self.lang,
+            &mut self.main_menu,
+            &mut self.settings,
+            &mut self.new_game,
+        ) {
+            match action {
+                MainMenuAction::Continue => {
+                    // Load the saved game
+                    if let Some(saved_state) = self.autosave.load() {
+                        let (log, recent) = restore_history(&saved_state, self.lang);
+                        self.state = saved_state;
+                        self.log = log;
+                        self.recent_turns = recent;
+                        self.suggestions.clear();
+                        self.pending_fact_ids.clear();
+                        self.seen_combat_events = 0;
+                        self.journal.open = false;
+                        self.codex.open = false;
+                        self.new_game.open = false;
+                        self.input.focus();
+                        self.autosave_now();
+                        self.main_menu.open = false;
+                        self.toasts.push(i18n::t(self.lang, Key::Continue));
+                    }
+                }
+                MainMenuAction::NewGame => {
+                    // main_menu::show already opens new_game panel
+                    self.main_menu.open = false;
+                }
+                MainMenuAction::Settings => {
+                    // main_menu::show already opens settings panel
+                    self.main_menu.open = false;
+                }
+                MainMenuAction::Exit => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
+        // If main menu is open, don't show other windows
+        if self.main_menu.open {
+            return;
+        }
+
         spellbook::show(ctx, &self.state, self.lang, &mut self.spellbook);
 
         if let Some(action) = journal::show(ctx, &self.state, self.lang, &mut self.journal) {
@@ -796,7 +845,13 @@ impl AiGameApp {
                     self.new_game.busy = true;
                 }
                 NewGameAction::Demo => self.start_demo(),
-                NewGameAction::Cancel => self.new_game.open = false,
+                NewGameAction::Cancel => {
+                    self.new_game.open = false;
+                    // Return to main menu if no game is loaded
+                    if self.main_menu.open == false && self.state.history().is_empty() {
+                        self.main_menu.open = true;
+                    }
+                }
             }
         }
 
@@ -813,6 +868,11 @@ impl AiGameApp {
             self.master = build_master(&self.config);
             self.session = Session::new(Arc::clone(&self.master));
         }
+
+        // If settings was closed and no game is loaded, return to main menu
+        if !self.settings.open && !self.main_menu.open && self.state.history().is_empty() {
+            self.main_menu.open = true;
+        }
     }
 }
 
@@ -822,6 +882,17 @@ impl eframe::App for AiGameApp {
         self.pump_session(ctx);
         self.pump_world(ctx);
         self.pump_combat(ctx);
+
+        // If main menu is open, only show toasts and main menu
+        if self.main_menu.open {
+            egui::TopBottomPanel::bottom("toasts").show(ctx, |ui| {
+                for text in self.toasts.iter() {
+                    ui.label(text);
+                }
+            });
+            self.windows(ctx);
+            return;
+        }
 
         egui::TopBottomPanel::top("header").show(ctx, |ui| self.header(ui));
 
@@ -1460,6 +1531,7 @@ mod tests {
             pending_genre: None,
             pending_content_lang: None,
             settings: SettingsState::new(AiConfig::default()),
+            main_menu: MainMenuState::new(false),
             suggestions: Vec::new(),
             autosave: Autosave::new(
                 Box::new(crate::persistence::InMemorySaveRepository::new()),
