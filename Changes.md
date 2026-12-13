@@ -20,3 +20,12 @@ ew_unidentified(); методы identify(), is_identified(), identification_dc()
 - src/i18n/keys.rs: added 6 missing enum variants (AbilityStrengthTooltip, AbilityDexterityTooltip, AbilityConstitutionTooltip, AbilityIntelligenceTooltip, AbilityWisdomTooltip, AbilityCharismaTooltip); updated ALL array size from 193 to 199
 
 **Status:** done
+
+## 2026-12-13 19:40 — Remove temporary fix script
+
+**Request:** Remove fix.ps1 — temporary PowerShell script that duplicated the manual fix
+
+**Changes:**
+- deleted fix.ps1 (81 KB, contained 3 copies of keys.rs + encoding info)
+
+**Status:** done
