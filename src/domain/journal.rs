@@ -275,6 +275,7 @@ impl Journal {
     }
 
     /// Заводит или отмечает встречу с NPC; повтор имени не создаёт дубль.
+    /// Если имя общее (путник, искатель и т.д.), проверяем также роль и локацию.
     pub fn meet_npc(
         &mut self,
         name: &str,
@@ -287,29 +288,51 @@ impl Journal {
         }
 
         let needle = normalize(name);
+        let role_trimmed = role.trim();
+        let location_owned = location.map(|s| s.trim().to_owned());
+
+        // Ищем существующего NPC с таким же именем
         if let Some(index) = self
             .npcs
             .iter()
             .position(|npc| normalize(&npc.name) == needle)
         {
-            let npc = &mut self.npcs[index];
-            npc.met = true;
-            if !role.trim().is_empty() {
-                npc.role = role.trim().to_owned();
+            // Если имя общее (короткое, обычное существительное), проверяем роль и локацию
+            let existing_npc = &self.npcs[index];
+            let is_generic_name = is_generic_npc_name(&existing_npc.name);
+            
+            let same_npc = if is_generic_name {
+                // Для общих имён проверяем роль И локацию
+                let role_matches = role_trimmed.is_empty() || existing_npc.role == role_trimmed;
+                let location_matches = location_owned.is_none() 
+                    || existing_npc.location.as_ref() == location_owned.as_ref();
+                role_matches && location_matches
+            } else {
+                // Для уникальных имён считаем тем же персонажем
+                true
+            };
+
+            if same_npc {
+                let npc = &mut self.npcs[index];
+                npc.met = true;
+                if !role_trimmed.is_empty() {
+                    npc.role = role_trimmed.to_owned();
+                }
+                if let Some(location) = location_owned {
+                    npc.location = Some(location);
+                }
+                return Ok(npc.id);
             }
-            if let Some(location) = location {
-                npc.location = Some(location.to_owned());
-            }
-            return Ok(npc.id);
         }
 
+        // Создаём нового NPC
         let id = self.next_uuid();
         self.npcs.push(Npc {
             id,
             name: name.trim().to_owned(),
-            role: role.trim().to_owned(),
+            role: role_trimmed.to_owned(),
             attitude,
-            location: location.map(ToOwned::to_owned),
+            location: location_owned,
             knows: Vec::new(),
             met: true,
             status: NpcStatus::Жив,
@@ -359,6 +382,45 @@ fn normalize(value: &str) -> String {
             other => other.to_lowercase().next().unwrap_or(other),
         })
         .collect()
+}
+
+/// Проверяет, является ли имя "общим" (обычным существительным, которое может относиться к разным людям).
+/// Такие имена не должны использоваться для дедупликации без проверки роли/локации.
+fn is_generic_npc_name(name: &str) -> bool {
+    let normalized = normalize(name);
+    // Список общих имён, которые могут относиться к разным людям
+    matches!(
+        normalized.as_str(),
+        "путник"
+            | "путника"
+            | "путнике"
+            | "искатель"
+            | "искателя"
+            | "искателю"
+            | "искатель приключений"
+            | "незнакомец"
+            | "незнакомца"
+            | "незнакомцу"
+            | "незнакомец в капюшоне"
+            | "странник"
+            | "странника"
+            | "страннику"
+            | "прохожий"
+            | "прохожего"
+            | "прохожему"
+            | "гость"
+            | "гостя"
+            | "гостю"
+            | "незнакомый"
+            | "незнакомая"
+            | "аноним"
+            | "wanderer"
+            | "adventurer"
+            | "stranger"
+            | "stranger in hood"
+            | "traveler"
+            | "traveller"
+    )
 }
 
 #[cfg(test)]
@@ -471,5 +533,47 @@ mod tests {
             .npc_knows_add("Дорн", "Ключ у старосты")
             .expect("повтор");
         assert_eq!(journal.npc("Дорн").expect("NPC есть").knows().len(), 1);
+    }
+
+    #[test]
+    fn generic_npc_names_create_separate_entries() {
+        let mut journal = Journal::default();
+        
+        // Первый "Путник" с ролью "путешественник"
+        let id1 = journal
+            .meet_npc("Путник", "путешественник", Attitude::Neutral, Some("Дорога"))
+            .expect("NPC создан");
+        
+        // Второй "Путник" с другой ролью и локацией — должен быть отдельным NPC
+        let id2 = journal
+            .meet_npc("Путник", "торговец", Attitude::Friendly, Some("Таверна"))
+            .expect("NPC создан");
+        
+        assert_ne!(id1, id2, "Общие имена с разными ролями/локациями создают разных NPC");
+        assert_eq!(journal.npcs().len(), 2);
+        
+        // Третий "Путник" с той же ролью и локацией — должен быть тем же NPC
+        let id3 = journal
+            .meet_npc("Путник", "путешественник", Attitude::Neutral, Some("Дорога"))
+            .expect("NPC создан");
+        
+        assert_eq!(id1, id3, "То же имя, роль и локация — тот же NPC");
+        assert_eq!(journal.npcs().len(), 2);
+    }
+
+    #[test]
+    fn english_generic_names_also_separated() {
+        let mut journal = Journal::default();
+        
+        let id1 = journal
+            .meet_npc("Wanderer", "traveler", Attitude::Neutral, Some("Road"))
+            .expect("NPC created");
+        
+        let id2 = journal
+            .meet_npc("Wanderer", "merchant", Attitude::Friendly, Some("Tavern"))
+            .expect("NPC created");
+        
+        assert_ne!(id1, id2, "English generic names with different roles/locations create separate NPCs");
+        assert_eq!(journal.npcs().len(), 2);
     }
 }

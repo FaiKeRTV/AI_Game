@@ -41,7 +41,16 @@ pub fn show(ui: &mut egui::Ui, state: &GameState, lang: Lang) -> Option<Ability>
         .spacing([10.0, 2.0])
         .show(ui, |ui| {
             for ability in Ability::ALL {
-                ui.label(text::ability(lang, ability));
+                let tooltip_key = match ability {
+                    Ability::Strength => Key::AbilityStrengthTooltip,
+                    Ability::Dexterity => Key::AbilityDexterityTooltip,
+                    Ability::Constitution => Key::AbilityConstitutionTooltip,
+                    Ability::Intelligence => Key::AbilityIntelligenceTooltip,
+                    Ability::Wisdom => Key::AbilityWisdomTooltip,
+                    Ability::Charisma => Key::AbilityCharismaTooltip,
+                };
+                ui.label(text::ability(lang, ability))
+                    .on_hover_text(i18n::t(lang, tooltip_key));
                 ui.label(format!(
                     "{} {:+} = {} ({:+})",
                     hero.base_score(ability),
