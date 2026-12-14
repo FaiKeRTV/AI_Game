@@ -86,6 +86,8 @@ pub struct AiGameApp {
     pending_checks: Vec<(bool, String)>,
     /// Оцененное время текущего хода (фолбэк, если ИИ не вернёт time_advance_minutes).
     pending_time_minutes: u64,
+    /// Время запуска генерации мира для таймаута.
+    world_gen_started: Option<std::time::Instant>,
 }
 
 impl AiGameApp {
@@ -164,6 +166,7 @@ impl AiGameApp {
             awaiting_outcome: false,
             pending_checks: Vec::new(),
             pending_time_minutes: 0,
+            world_gen_started: None,
             main_menu: MainMenuState::new(has_save),
         }
     }
@@ -442,17 +445,34 @@ impl AiGameApp {
         };
         ctx.request_repaint_after(Duration::from_millis(50));
 
+        // Проверка таймаута генерации мира (30 секунд)
+        if let Some(started) = self.world_gen_started {
+            if started.elapsed() > Duration::from_secs(30) {
+                self.world_rx = None;
+                self.world_gen_started = None;
+                self.new_game.busy = false;
+                self.main_menu.creation_busy = false;
+                self.main_menu.open = false;
+                self.toasts.push(i18n::t(self.lang, Key::ToastWorldFailed));
+                return;
+            }
+        }
+
         let received = match rx.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 self.world_rx = None;
+                self.world_gen_started = None;
                 self.new_game.busy = false;
                 self.main_menu.creation_busy = false;
+                self.main_menu.open = false;
+                self.toasts.push(i18n::t(self.lang, Key::ToastWorldFailed));
                 return;
             }
         };
         self.world_rx = None;
+        self.world_gen_started = None;
         self.new_game.busy = false;
         self.main_menu.creation_busy = false;
 
@@ -464,6 +484,7 @@ impl AiGameApp {
                     i18n::t(self.lang, Key::ToastWorldFailed)
                 ));
                 self.toasts.push(i18n::t(self.lang, Key::ToastWorldFailed));
+                self.main_menu.open = false;
             }
         }
     }
@@ -801,6 +822,7 @@ impl AiGameApp {
                     self.pending_content_lang = Some(request.content_lang);
                     self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
                     self.main_menu.creation_busy = true;
+                    self.world_gen_started = Some(std::time::Instant::now());
                 }
                 MainMenuAction::NewGameDemo => self.start_demo(),
                 MainMenuAction::Settings => {
@@ -1569,6 +1591,7 @@ mod tests {
             settings: SettingsState::new(AiConfig::default()),
             main_menu: MainMenuState::new(false),
             suggestions: Vec::new(),
+            world_gen_started: None,
             autosave: Autosave::new(
                 Box::new(crate::persistence::InMemorySaveRepository::new()),
             ),
