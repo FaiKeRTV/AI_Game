@@ -2,6 +2,26 @@
 name = "AI_Game"
 version = "0.4.4"
 edition = "2024"
+description = "AI-powered text RPG game"
+authors = ["AI_Game Developers"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/your-repo/AI_Game"
+categories = ["game", "simulation"]
+keywords = ["rpg", "ai", "text-game"]
+readme = "README.md"
+# Для cargo-bundle: метаданные инсталлятора
+[package.metadata.bundle]
+identifier = "com.ai_game.AI_Game"      # Уникальный ID приложения
+icon = ["assets/icon.ico"]              # Иконка (Windows .ico, macOS .icns, Linux .png)
+short-description = "AI-powered text RPG"
+long-description = "AI-powered text RPG game with dynamic world generation"
+copyright = "2024 AI_Game Developers"
+# Windows MSI настройки
+[package.metadata.bundle.wix]
+language = "ru-RU"
+license-rtf = "assets/LICENSE.rtf"
+banner = "assets/banner.bmp"
+dialog = "assets/dialog.bmp"
 
 [lib]
 name = "ai_game"
@@ -34,3 +54,15 @@ unused_dependencies = "allow"
 
 [profile.dev]
 opt-level = 1
+
+# Профиль релиза с оптимизацией размера
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# build.rs для копирования ассетов
+[build-dependencies]
+# Не нужны внешние зависимости, используем std
