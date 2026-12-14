@@ -942,6 +942,19 @@ impl eframe::App for AiGameApp {
         self.pump_world(ctx);
         self.pump_combat(ctx);
 
+        // ESC key: toggle main menu during gameplay (not at startup)
+        // Check if we're in gameplay mode (game has started - genre is set)
+        let in_gameplay = !self.state.genre().is_empty();
+        if in_gameplay && ctx.input_mut(|i| i.key_pressed(egui::Key::Escape)) {
+            self.main_menu.open = !self.main_menu.open;
+            if self.main_menu.open {
+                self.main_menu.reset_creation();
+                self.input.blur();
+            } else {
+                self.input.focus();
+            }
+        }
+
         // If main menu is open, only show toasts and main menu
         if self.main_menu.open {
             egui::TopBottomPanel::bottom("toasts").show(ctx, |ui| {

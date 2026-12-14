@@ -29,6 +29,11 @@ impl InputState {
         self.focus_next = true;
     }
 
+    /// Снимает фокус с поля ввода (не просит фокус на следующем кадре).
+    pub fn blur(&mut self) {
+        self.focus_next = false;
+    }
+
     fn take(&mut self) -> String {
         std::mem::take(&mut self.text)
     }
