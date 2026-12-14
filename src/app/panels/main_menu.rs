@@ -14,7 +14,6 @@ use crate::i18n::{self, Key, Lang};
 pub enum MainMenuAction {
     Continue,
     NewGameGenerate(WorldRequest, CharacterBuild),
-    NewGameDemo,
     Settings,
     SaveGame,
     LoadGame,
@@ -348,16 +347,6 @@ fn show_creation_wizard(
         }
 
         ui.add_space(8.0);
-
-        if ui
-            .add_enabled(
-                !state.creation_busy,
-                egui::Button::new(i18n::t(lang, Key::NewGameDemo)),
-            )
-            .clicked()
-        {
-            *action = Some(MainMenuAction::NewGameDemo);
-        }
 
         if ui.button(i18n::t(lang, Key::Cancel)).clicked() {
             state.reset_creation();

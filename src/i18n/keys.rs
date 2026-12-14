@@ -171,7 +171,6 @@ pub enum Key {
     NewGameTone,
     NewGameContentLang,
     NewGameStart,
-    NewGameDemo,
     Cancel,
     // Главное меню.
     MainMenuTitle,
@@ -233,7 +232,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 215] = [
+    pub const ALL: [Key; 214] = [
         Key::AppTitle,
         Key::AppSubtitle,
         Key::Language,
@@ -386,7 +385,6 @@ impl Key {
         Key::NewGameTone,
         Key::NewGameContentLang,
         Key::NewGameStart,
-        Key::NewGameDemo,
         Key::Cancel,
         Key::MainMenuTitle,
         Key::MainMenuSubtitle,

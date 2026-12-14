@@ -164,7 +164,6 @@ pub fn tr(key: Key) -> &'static str {
         Key::NewGameTone => "Tone",
         Key::NewGameContentLang => "Content language",
         Key::NewGameStart => "Start",
-        Key::NewGameDemo => "Demo campaign",
         Key::Cancel => "Discard",
         // Main menu.
         Key::MainMenuTitle => "AI_Game",

@@ -6,7 +6,6 @@ pub mod app;
 pub mod autosave;
 pub mod ai_context;
 pub mod combat_service;
-pub mod demo;
 pub mod focus;
 pub mod intent_parser;
 pub mod log;

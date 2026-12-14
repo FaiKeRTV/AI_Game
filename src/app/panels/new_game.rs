@@ -88,7 +88,6 @@ impl NewGameState {
 #[derive(Debug)]
 pub enum NewGameAction {
     Generate(WorldRequest, CharacterBuild),
-    Demo,
     Cancel,
 }
 
@@ -169,15 +168,6 @@ pub fn show(ctx: &egui::Context, lang: Lang, state: &mut NewGameState) -> Option
                     CreationStep::Summary => {}
                 }
 
-                if ui
-                    .add_enabled(
-                        !state.busy,
-                        egui::Button::new(i18n::t(lang, Key::NewGameDemo)),
-                    )
-                    .clicked()
-                {
-                    action = Some(NewGameAction::Demo);
-                }
                 if ui.button(i18n::t(lang, Key::Cancel)).clicked() {
                     action = Some(NewGameAction::Cancel);
                 }
