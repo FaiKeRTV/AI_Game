@@ -23,6 +23,15 @@
 
 **Status:** done
 
+## 2026-12-13 19:45 — Fix missing new_game module import in app.rs
+
+**Request:** Fix compilation error: `new_game` module not imported in app.rs but used in test
+
+**Changes:**
+- src/app/app.rs: added `use crate::app::panels::new_game;` inside test function (was missing from panels import list)
+
+**Status:** done
+
 ## 2026-12-13 19:30 — Система неизученного снаряжения (Unidentified Equipment)
 
 **Request:** Добавить систему неизученного снаряжения: при находке вещи её модификаторы скрыты до идентификации; идентификация при надевании (бросок d20 против DC редкости); успешная идентификация генерирует случайные модификаторы по редкости; уникальные предметы гарантированно получают бонус и изъян.

@@ -20,11 +20,11 @@ use crate::app::panels::combat::CombatState;
 use crate::app::panels::input::{InputAction, InputState};
 use crate::app::panels::journal::{JournalAction, JournalState, JournalTab};
 use crate::app::panels::main_menu::{MainMenuAction, MainMenuState};
-use crate::app::panels::new_game::{NewGameAction, NewGameState};
+use crate::app::panels::new_game::NewGameState;
 use crate::app::panels::settings::{SettingsAction, SettingsState};
 use crate::app::panels::spellbook::SpellbookState;
 use crate::app::panels::{
-    character, codex, combat, input, inventory, journal, main_menu, narrative, new_game, settings,
+    character, codex, combat, input, inventory, journal, main_menu, narrative, settings,
     spellbook, status_bar, time_panel,
 };
 use crate::app::session::Session;
@@ -219,6 +219,7 @@ impl AiGameApp {
         self.codex.open = false;
         self.new_game.open = false;
         self.main_menu.open = false;
+        self.main_menu.reset_creation();
         self.input.focus();
         self.autosave_now();
     }
@@ -259,6 +260,8 @@ impl AiGameApp {
         self.new_game.open = false;
         self.new_game.busy = false;
         self.main_menu.open = false;
+        self.main_menu.creation_busy = false;
+        self.main_menu.reset_creation();
         self.input.focus();
         self.autosave_now();
     }
@@ -445,11 +448,13 @@ impl AiGameApp {
             Err(TryRecvError::Disconnected) => {
                 self.world_rx = None;
                 self.new_game.busy = false;
+                self.main_menu.creation_busy = false;
                 return;
             }
         };
         self.world_rx = None;
         self.new_game.busy = false;
+        self.main_menu.creation_busy = false;
 
         match received {
             Ok(draft) => self.start_from_draft(draft),
@@ -769,7 +774,6 @@ impl AiGameApp {
             self.lang,
             &mut self.main_menu,
             &mut self.settings,
-            &mut self.new_game,
         ) {
             match action {
                 MainMenuAction::Continue => {
@@ -791,13 +795,17 @@ impl AiGameApp {
                         self.toasts.push(i18n::t(self.lang, Key::Continue));
                     }
                 }
-                MainMenuAction::NewGame => {
-                    // main_menu::show already opens new_game panel
-                    self.main_menu.open = false;
+                MainMenuAction::NewGameGenerate(request, build) => {
+                    self.pending_build = Some(build);
+                    self.pending_genre = Some(request.genre.clone());
+                    self.pending_content_lang = Some(request.content_lang);
+                    self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
+                    self.main_menu.creation_busy = true;
                 }
+                MainMenuAction::NewGameDemo => self.start_demo(),
                 MainMenuAction::Settings => {
-                    // main_menu::show already opens settings panel
                     self.main_menu.open = false;
+                    self.settings.open_with(&self.config);
                 }
                 MainMenuAction::Exit => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -833,26 +841,6 @@ impl AiGameApp {
         }
         if codex_was_open && !self.codex.open {
             self.input.focus();
-        }
-
-        if let Some(action) = new_game::show(ctx, self.lang, &mut self.new_game) {
-            match action {
-                NewGameAction::Generate(request, build) => {
-                    self.pending_build = Some(build);
-                    self.pending_genre = Some(request.genre.clone());
-                    self.pending_content_lang = Some(request.content_lang);
-                    self.world_rx = Some(Session::spawn_world(Arc::clone(&self.master), request));
-                    self.new_game.busy = true;
-                }
-                NewGameAction::Demo => self.start_demo(),
-                NewGameAction::Cancel => {
-                    self.new_game.open = false;
-                    // Return to main menu if no game is loaded
-                    if self.main_menu.open == false && self.state.history().is_empty() {
-                        self.main_menu.open = true;
-                    }
-                }
-            }
         }
 
         if let Some(SettingsAction::Save(config)) =
@@ -1484,6 +1472,7 @@ mod tests {
         };
         let mut settings_state = SettingsState::new(AiConfig::default());
         settings_state.open_with(&AiConfig::default());
+        use crate::app::panels::new_game;
 
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
