@@ -1,8 +1,8 @@
 //! Каталоги конфигов, сейвов и экспорта.
 //!
 //! По умолчанию используется переносимый режим: все данные хранятся рядом с
-//! исполняемым файлом (папки `config`, `saves`, `exports`, `Music`).
-//! Это позволяет раздавать игру как単一 EXE-файл вместе с данными.
+//! исполняемым файлом (папки `config`, `saves`, `exports`, `assets`).
+//! Музыка хранится в `assets/music/`. Это позволяет раздавать игру как単一 EXE-файл вместе с данными.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,7 @@ pub struct AppPaths {
     config: PathBuf,
     saves: PathBuf,
     exports: PathBuf,
+    assets: PathBuf,
     music: PathBuf,
 }
 
@@ -34,11 +35,13 @@ impl AppPaths {
                     .unwrap_or_else(|| PathBuf::from("."))
             });
 
+        let assets = base.join("assets");
         Self {
             config: base.join("config"),
             saves: base.join("saves"),
             exports: base.join("exports"),
-            music: base.join("Music"),
+            assets: assets.clone(),
+            music: assets.join("music"),
             base,
         }
     }
@@ -60,14 +63,19 @@ impl AppPaths {
         &self.exports
     }
 
-    /// Папка с музыкальными файлами (рядом с EXE).
+    /// Папка с ассетами (assets/).
+    pub fn assets_dir(&self) -> &Path {
+        &self.assets
+    }
+
+    /// Папка с музыкальными файлами (assets/music/).
     pub fn music_dir(&self) -> &Path {
         &self.music
     }
 
     /// Создаёт все каталоги, если их нет.
     pub fn ensure(&self) -> std::io::Result<()> {
-        for dir in [&self.config, &self.saves, &self.exports, &self.music] {
+        for dir in [&self.config, &self.saves, &self.exports, &self.assets, &self.music] {
             std::fs::create_dir_all(dir)?;
         }
         Ok(())
@@ -79,19 +87,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn discover_returns_four_directories() {
+    fn discover_returns_five_directories() {
         let paths = AppPaths::discover();
         assert!(!paths.config_dir().as_os_str().is_empty());
         assert!(!paths.saves_dir().as_os_str().is_empty());
         assert!(!paths.exports_dir().as_os_str().is_empty());
+        assert!(!paths.assets_dir().as_os_str().is_empty());
         assert!(!paths.music_dir().as_os_str().is_empty());
         assert_ne!(paths.saves_dir(), paths.exports_dir());
         assert_ne!(paths.music_dir(), paths.saves_dir());
     }
 
     #[test]
-    fn music_dir_is_under_base() {
+    fn music_dir_is_under_assets() {
         let paths = AppPaths::discover();
-        assert!(paths.music_dir().starts_with(paths.base_dir()));
+        assert!(paths.music_dir().starts_with(paths.assets_dir()));
+    }
+
+    #[test]
+    fn assets_dir_is_under_base() {
+        let paths = AppPaths::discover();
+        assert!(paths.assets_dir().starts_with(paths.base_dir()));
     }
 }
