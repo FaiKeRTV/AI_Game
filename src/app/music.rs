@@ -20,8 +20,8 @@ impl MusicManager {
     /// Создаёт новый менеджер музыки.
     pub fn new(music_dir: impl Into<PathBuf>) -> anyhow::Result<Self> {
         let music_dir = music_dir.into();
-        let menu_track = music_dir.join("phoenix-ascension_94954.mp3");
-        let game_track = music_dir.join("echoes-of-ancient-realms_94978.mp3");
+        let menu_track = music_dir.join("menu_music.mp3");
+        let game_track = music_dir.join("game_music.mp3");
 
         let (stream, stream_handle) = OutputStream::try_default()?;
         let sink = Sink::try_new(&stream_handle)?;

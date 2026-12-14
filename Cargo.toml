@@ -11,17 +11,11 @@ keywords = ["rpg", "ai", "text-game"]
 readme = "README.md"
 # Для cargo-bundle: метаданные инсталлятора
 [package.metadata.bundle]
-identifier = "com.ai_game.AI_Game"      # Уникальный ID приложения
-icon = ["assets/icon.ico"]              # Иконка (Windows .ico, macOS .icns, Linux .png)
-short-description = "AI-powered text RPG"
-long-description = "AI-powered text RPG game with dynamic world generation"
+identifier = "com.ai_game.AI_Game"
+short_description = "AI-powered text RPG"
+long_description = "AI-powered text RPG game with dynamic world generation"
 copyright = "2024 AI_Game Developers"
-# Windows MSI настройки
-[package.metadata.bundle.wix]
-language = "ru-RU"
-license-rtf = "assets/LICENSE.rtf"
-banner = "assets/banner.bmp"
-dialog = "assets/dialog.bmp"
+category = "Game"
 
 [lib]
 name = "ai_game"

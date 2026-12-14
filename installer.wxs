@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" 
+           Name="AI_Game" 
+           Language="1049" 
+           Version="0.4.4" 
+           Manufacturer="AI_Game Developers" 
+           UpgradeCode="a1b2c3d4-e5f6-7890-abcd-ef1234567890">
+    <Package InstallerVersion="500" 
+             Compressed="yes" 
+             InstallScope="perMachine" 
+             Platform="x64"
+             Description="AI-powered text RPG game"
+             Manufacturer="AI_Game Developers"
+             Comments="AI-powered text RPG game with dynamic world generation" />
+    
+    <MediaTemplate EmbedCab="yes" />
+    
+    <Feature Id="MainApplication" Title="AI_Game" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+    
+    <!-- UI -->
+    <UIRef Id="WixUI_Minimal" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Product>
+  
+  <Fragment>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="AI_Game">
+          <Directory Id="assets_dir" Name="assets">
+            <Directory Id="music_dir" Name="music" />
+          </Directory>
+          <Directory Id="config_dir" Name="config" />
+          <Directory Id="saves_dir" Name="saves" />
+          <Directory Id="exports_dir" Name="exports" />
+        </Directory>
+      </Directory>
+    </Directory>
+  </Fragment>
+  
+  <Fragment>
+    <ComponentGroup Id="ProductComponents">
+      <!-- Основной исполняемый файл -->
+      <Component Id="AI_Game.exe" Guid="{11111111-1111-1111-1111-111111111111}" Directory="INSTALLFOLDER" Win64="yes">
+        <File Id="AI_Game.exe" Source="target/release/AI_Game.exe" KeyPath="yes" />
+      </Component>
+      
+      <!-- Музыка -->
+      <Component Id="menu_music.mp3" Guid="{22222222-2222-2222-2222-222222222222}" Directory="music_dir" Win64="yes">
+        <File Id="menu_music.mp3" Source="assets/music/menu_music.mp3" KeyPath="yes" />
+      </Component>
+      
+      <Component Id="game_music.mp3" Guid="{33333333-3333-3333-3333-333333333333}" Directory="music_dir" Win64="yes">
+        <File Id="game_music.mp3" Source="assets/music/game_music.mp3" KeyPath="yes" />
+      </Component>
+      
+      <!-- Создаём пустые папки для конфигов, сохранений, экспорта -->
+      <Component Id="CreateConfigFolder" Guid="{44444444-4444-4444-4444-444444444441}" Directory="config_dir" Win64="yes">
+        <CreateFolder />
+      </Component>
+      
+      <Component Id="CreateSavesFolder" Guid="{44444444-4444-4444-4444-444444444442}" Directory="saves_dir" Win64="yes">
+        <CreateFolder />
+      </Component>
+      
+      <Component Id="CreateExportsFolder" Guid="{44444444-4444-4444-4444-444444444443}" Directory="exports_dir" Win64="yes">
+        <CreateFolder />
+      </Component>
+      
+      <Component Id="CreateAssetsFolder" Guid="{44444444-4444-4444-4444-444444444444}" Directory="assets_dir" Win64="yes">
+        <CreateFolder />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>
