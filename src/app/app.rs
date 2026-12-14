@@ -126,7 +126,7 @@ impl AiGameApp {
         let autosave = Autosave::fs(&paths);
 
         // Инициализация музыки
-        let music = MusicManager::new(paths.saves_dir().parent().unwrap_or(&paths.saves_dir()).join("Music"))
+        let music = MusicManager::new(paths.music_dir())
             .ok()
             .and_then(|mut m| {
                 m.play_menu_music();
