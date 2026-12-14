@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-14 11:35 — Исправление форматов патчей в промпте ИИ-мастера
+
+**Request:** Исправить форматы state_patch в ответах ИИ — quests_update, memory_add, add_npcs, diary_note имели неверные имена полей, из-за чего патчи не применялись
+
+**Changes:**
+- src/ai/prompt.rs: добавлено детальное описание структуры вложенных объектов в state_patch (quests_update, memory_add, add_npcs, diary_note, npc_update, add_items, learn_power, add_equipment) с правильными именами полей
+
+**Status:** done
+
 ## 2026-12-14 11:30 — Фоновая музыка в главном меню и игре
 
 **Request:** Добавить фоновую музыку: в главном меню `phoenix-ascension_94954.mp3`, на игровом экране `echoes-of-ancient-realms_94978.mp3` из папки Music
