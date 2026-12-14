@@ -1,10 +1,11 @@
 //! Файловый репозиторий сейвов: атомарная запись и проверка версии схемы.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::domain::{GameState, SCHEMA_VERSION};
 
-use super::repository::{SaveError, SaveRepository, SlotId};
+use super::repository::{SaveError, SaveRepository, SaveInfo, SlotId};
 
 #[derive(Clone, Debug)]
 pub struct FsSaveRepository {
@@ -23,6 +24,23 @@ impl FsSaveRepository {
     fn path(&self, slot: SlotId) -> PathBuf {
         self.dir.join(format!("slot-{}.json", slot.0))
     }
+
+    fn named_path(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{}.json", sanitize_filename(name)))
+    }
+
+    fn autosave_path(&self) -> PathBuf {
+        self.dir.join("autosave.json")
+    }
+}
+
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c => c,
+        })
+        .collect()
 }
 
 impl SaveRepository for FsSaveRepository {
@@ -53,6 +71,104 @@ impl SaveRepository for FsSaveRepository {
             Err(error) => return Err(SaveError::Io(error.to_string())),
         };
         from_save_str(&text)
+    }
+
+    fn save_named(&self, name: &str, state: &GameState) -> Result<(), SaveError> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| SaveError::Io(error.to_string()))?;
+
+        let path = self.named_path(name);
+        if path.exists() {
+            return Err(SaveError::AlreadyExists(name.to_string()));
+        }
+
+        let json = serde_json::to_string_pretty(state)
+            .map_err(|error| SaveError::Json(error.to_string()))?;
+
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, json).map_err(|error| SaveError::Io(error.to_string()))?;
+        std::fs::rename(&temp, &path).map_err(|error| SaveError::Io(error.to_string()))
+    }
+
+    fn load_named(&self, name: &str) -> Result<GameState, SaveError> {
+        let path = self.named_path(name);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SaveError::Missing(SlotId(0)));
+            }
+            Err(error) => return Err(SaveError::Io(error.to_string())),
+        };
+        from_save_str(&text)
+    }
+
+    fn list_saves(&self) -> Result<Vec<SaveInfo>, SaveError> {
+        std::fs::create_dir_all(&self.dir).map_err(|error| SaveError::Io(error.to_string()))?;
+
+        let mut saves = Vec::new();
+
+        // Читаем ручные сохранения
+        if let Ok(entries) = std::fs::read_dir(&self.dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                    let file_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                    if file_name != "slot-0" && file_name != "autosave" {
+                        if let Ok(metadata) = entry.metadata() {
+                            let modified = metadata
+                                .modified()
+                                .unwrap_or(SystemTime::UNIX_EPOCH)
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
+                            saves.push(SaveInfo {
+                                name: file_name.to_string(),
+                                path: path.clone(),
+                                timestamp: modified,
+                                is_autosave: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Добавляем автосохранение, если оно есть
+        let autosave_path = self.autosave_path();
+        if autosave_path.exists() {
+            if let Ok(metadata) = std::fs::metadata(&autosave_path) {
+                let modified = metadata
+                    .modified()
+                    .unwrap_or(SystemTime::UNIX_EPOCH)
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                saves.push(SaveInfo {
+                    name: "Автосохранение".to_string(),
+                    path: autosave_path,
+                    timestamp: modified,
+                    is_autosave: true,
+                });
+            }
+        }
+
+        // Сортируем: сначала ручные (по убыванию времени), потом автосохранение
+        saves.sort_by(|a, b| {
+            if a.is_autosave != b.is_autosave {
+                b.is_autosave.cmp(&a.is_autosave) // автосохранение в конце
+            } else {
+                b.timestamp.cmp(&a.timestamp) // новые сверху
+            }
+        });
+
+        Ok(saves)
+    }
+
+    fn delete_named(&self, name: &str) -> Result<(), SaveError> {
+        let path = self.named_path(name);
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|error| SaveError::Io(error.to_string()))?;
+        }
+        Ok(())
     }
 }
 

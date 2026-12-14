@@ -23,6 +23,7 @@ Thumbs.db
 /build/
 /.clinerules
 /.continue
+/.agents
 
 # Cargo
 **/Cargo.toml.orig

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-13 22:30 — Переработка системы автосохранения и добавление ручного сохранения/загрузки
+
+**Request:** Переработать систему автосохранения: все сохранения в папке Saves, в главном меню кнопки "Сохранить игру" и "Загрузить игру", при загрузке показывать все ручные сохранения и последнее автосохранение, при сохранении позволяет ввести название
+
+**Changes:**
+- src/persistence/repository.rs: добавлен трейт SaveRepository с методами save_named, load_named, list_saves, delete_named; структура SaveInfo для метаданных сохранений
+- src/persistence/save.rs: реализация FsSaveRepository с поддержкой именованных сохранений (файлы {name}.json) и автосохранения (autosave.json); список сохранений с сортировкой
+- src/app/autosave.rs: упрощён Autosave — теперь использует save_named/load_named для autosave.json
+- src/app/panels/main_menu.rs: добавлены действия SaveGame, LoadGame, SaveGameConfirm, LoadGameConfirm; диалоги сохранения (с вводом имени) и загрузки (список с выделением)
+- src/i18n/keys.rs, ru.rs, en.rs: новые ключи MainMenuSaveGame, MainMenuLoadGame, MainMenuSave, MainMenuLoad, MainMenuSaveGameHint, MainMenuNoSaves, MainMenuAutoSaveLabel, ToastSaved, ToastLoaded, ToastLoadFailed
+- src/app/app.rs: обработка новых действий, интеграция с репозиторием сохранений
+
+**Status:** done
+
 ## 2026-12-13 22:00 — Главное меню игры
 
 **Request:** Сделай главное меню игры, где будут кнопки: продолжить, новая игра, настройки, выход

@@ -1,40 +1,29 @@
 //! Автосохранение после каждого хода: дата, инвентарь, журнал, дневник и бой.
 
 use crate::domain::GameState;
-use crate::persistence::{AppPaths, FsSaveRepository, SaveError, SaveRepository, SlotId};
-
-/// Слот автосохранения; ручные слоты начинаются с единицы.
-pub const AUTOSAVE_SLOT: SlotId = SlotId(0);
+use crate::persistence::{AppPaths, FsSaveRepository, SaveError, SaveRepository};
 
 pub struct Autosave {
-    repo: Box<dyn SaveRepository>,
-    slot: SlotId,
+    pub repo: Box<dyn SaveRepository>,
 }
 
 impl Autosave {
-    pub fn new(repo: Box<dyn SaveRepository>, slot: SlotId) -> Self {
-        Self { repo, slot }
+    pub fn new(repo: Box<dyn SaveRepository>) -> Self {
+        Self { repo }
     }
 
-    /// Боевое автосохранение в каталог приложения.
+    /// Боевое автосохранение в каталог приложения (файл autosave.json).
     pub fn fs(paths: &AppPaths) -> Self {
-        Self::new(
-            Box::new(FsSaveRepository::new(paths.saves_dir())),
-            AUTOSAVE_SLOT,
-        )
-    }
-
-    pub fn slot(&self) -> SlotId {
-        self.slot
+        Self::new(Box::new(FsSaveRepository::new(paths.saves_dir())))
     }
 
     pub fn save(&self, state: &GameState) -> Result<(), SaveError> {
-        self.repo.save(self.slot, state)
+        self.repo.save_named("autosave", state)
     }
 
     /// Возвращает `None`, если слота нет или он несовместим: игра начнётся заново.
     pub fn load(&self) -> Option<GameState> {
-        let mut state = self.repo.load(self.slot).ok()?;
+        let mut state = self.repo.load_named("autosave").ok()?;
         // Пересчёт и очистка дубликатов: старые сейвы могли накопить
         // обычные предметы с именем надетого снаряжения.
         state.recompute_equipment();
@@ -48,7 +37,7 @@ mod tests {
     use crate::domain::{Character, Inventory};
     use crate::persistence::InMemorySaveRepository;
 
-        fn state() -> GameState {
+    fn state() -> GameState {
         let hero =
             Character::with_base("Кейл", crate::domain::Class::Warrior, [14, 12, 13, 10, 15, 8], 15)
                 .expect("герой");
@@ -57,7 +46,7 @@ mod tests {
 
     #[test]
     fn autosave_roundtrip_restores_state() {
-        let autosave = Autosave::new(Box::new(InMemorySaveRepository::new()), AUTOSAVE_SLOT);
+        let autosave = Autosave::new(Box::new(InMemorySaveRepository::new()));
         assert!(autosave.load().is_none(), "пустой слот не загружается");
 
         let mut original = state();

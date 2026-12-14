@@ -1,12 +1,22 @@
 //! Интерфейс репозитория сейвов и его in-memory реализация для тестов.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::domain::GameState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId(pub u8);
+
+/// Информация о сохранении для списка сохранений.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SaveInfo {
+    pub name: String,
+    pub path: PathBuf,
+    pub timestamp: u64,
+    pub is_autosave: bool,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
@@ -18,17 +28,28 @@ pub enum SaveError {
     Missing(SlotId),
     #[error("версия сейва {found} новее поддерживаемой {supported}")]
     UnsupportedVersion { found: u32, supported: u32 },
+    #[error("сохранение с именем '{0}' уже существует")]
+    AlreadyExists(String),
 }
 
 pub trait SaveRepository {
     fn save(&self, slot: SlotId, state: &GameState) -> Result<(), SaveError>;
     fn load(&self, slot: SlotId) -> Result<GameState, SaveError>;
+    /// Сохранить с пользовательским именем.
+    fn save_named(&self, name: &str, state: &GameState) -> Result<(), SaveError>;
+    /// Загрузить по имени.
+    fn load_named(&self, name: &str) -> Result<GameState, SaveError>;
+    /// Список всех сохранений (ручные + автосохранение).
+    fn list_saves(&self) -> Result<Vec<SaveInfo>, SaveError>;
+    /// Удалить сохранение по имени.
+    fn delete_named(&self, name: &str) -> Result<(), SaveError>;
 }
 
 /// Сейвы в памяти: тесты не трогают диск и работают параллельно.
 #[derive(Debug, Default)]
 pub struct InMemorySaveRepository {
     slots: Mutex<HashMap<SlotId, String>>,
+    named_saves: Mutex<HashMap<String, String>>,
 }
 
 impl InMemorySaveRepository {
@@ -56,6 +77,55 @@ impl SaveRepository for InMemorySaveRepository {
             .map_err(|error| SaveError::Io(error.to_string()))?;
         let json = slots.get(&slot).ok_or(SaveError::Missing(slot))?;
         serde_json::from_str(json).map_err(|error| SaveError::Json(error.to_string()))
+    }
+
+    fn save_named(&self, name: &str, state: &GameState) -> Result<(), SaveError> {
+        let json =
+            serde_json::to_string(state).map_err(|error| SaveError::Json(error.to_string()))?;
+        let mut saves = self
+            .named_saves
+            .lock()
+            .map_err(|error| SaveError::Io(error.to_string()))?;
+        if saves.contains_key(name) {
+            return Err(SaveError::AlreadyExists(name.to_string()));
+        }
+        saves.insert(name.to_string(), json);
+        Ok(())
+    }
+
+    fn load_named(&self, name: &str) -> Result<GameState, SaveError> {
+        let saves = self
+            .named_saves
+            .lock()
+            .map_err(|error| SaveError::Io(error.to_string()))?;
+        let json = saves.get(name).ok_or(SaveError::Missing(SlotId(0)))?;
+        serde_json::from_str(json).map_err(|error| SaveError::Json(error.to_string()))
+    }
+
+    fn list_saves(&self) -> Result<Vec<SaveInfo>, SaveError> {
+        let saves = self
+            .named_saves
+            .lock()
+            .map_err(|error| SaveError::Io(error.to_string()))?;
+        let mut result = Vec::new();
+        for (name, _) in saves.iter() {
+            result.push(SaveInfo {
+                name: name.clone(),
+                path: PathBuf::new(),
+                timestamp: 0,
+                is_autosave: false,
+            });
+        }
+        Ok(result)
+    }
+
+    fn delete_named(&self, name: &str) -> Result<(), SaveError> {
+        let mut saves = self
+            .named_saves
+            .lock()
+            .map_err(|error| SaveError::Io(error.to_string()))?;
+        saves.remove(name);
+        Ok(())
     }
 }
 

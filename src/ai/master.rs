@@ -14,7 +14,7 @@ use super::config::AiConfig;
 use super::prompt;
 use super::protocol;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorldRequest {
     pub genre: String,
     pub era: String,

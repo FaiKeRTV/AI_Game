@@ -777,7 +777,7 @@ impl AiGameApp {
         ) {
             match action {
                 MainMenuAction::Continue => {
-                    // Load the saved game
+                    // Load the saved game (autosave)
                     if let Some(saved_state) = self.autosave.load() {
                         let (log, recent) = restore_history(&saved_state, self.lang);
                         self.state = saved_state;
@@ -806,6 +806,53 @@ impl AiGameApp {
                 MainMenuAction::Settings => {
                     self.main_menu.open = false;
                     self.settings.open_with(&self.config);
+                }
+                MainMenuAction::SaveGame => {
+                    // Open save dialog
+                    self.main_menu.open_save_dialog();
+                }
+                MainMenuAction::LoadGame => {
+                    // Open load dialog with list of saves
+                    let saves = self.autosave.repo.list_saves().unwrap_or_default();
+                    self.main_menu.open_load_dialog(saves);
+                }
+                MainMenuAction::SaveGameConfirm(name) => {
+                    // Save the current game state with the given name
+                    if let Err(e) = self.autosave.repo.save_named(&name, &self.state) {
+                        self.toasts.push(format!("Ошибка сохранения: {}", e));
+                    } else {
+                        self.toasts.push(i18n::t(self.lang, Key::ToastSaved));
+                        self.main_menu.close_save_dialog();
+                    }
+                }
+                MainMenuAction::LoadGameConfirm(name, is_autosave) => {
+                    // Load the selected save
+                    let result = if is_autosave {
+                        self.autosave.load()
+                    } else {
+                        self.autosave.repo.load_named(&name).ok()
+                    };
+
+                    if let Some(mut saved_state) = result {
+                        saved_state.recompute_equipment();
+                        let (log, recent) = restore_history(&saved_state, self.lang);
+                        self.state = saved_state;
+                        self.log = log;
+                        self.recent_turns = recent;
+                        self.suggestions.clear();
+                        self.pending_fact_ids.clear();
+                        self.seen_combat_events = 0;
+                        self.journal.open = false;
+                        self.codex.open = false;
+                        self.new_game.open = false;
+                        self.input.focus();
+                        self.autosave_now();
+                        self.main_menu.close_load_dialog();
+                        self.main_menu.open = false;
+                        self.toasts.push(i18n::t(self.lang, Key::ToastLoaded));
+                    } else {
+                        self.toasts.push(i18n::t(self.lang, Key::ToastLoadFailed));
+                    }
                 }
                 MainMenuAction::Exit => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1524,7 +1571,6 @@ mod tests {
             suggestions: Vec::new(),
             autosave: Autosave::new(
                 Box::new(crate::persistence::InMemorySaveRepository::new()),
-                crate::app::autosave::AUTOSAVE_SLOT,
             ),
             seen_combat_events: 0,
             recent_turns: Vec::new(),
