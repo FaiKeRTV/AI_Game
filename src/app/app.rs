@@ -927,7 +927,9 @@ impl AiGameApp {
         }
 
         // If settings was closed and no game is loaded, return to main menu
-        if !self.settings.open && !self.main_menu.open && self.state.history().is_empty() {
+        // Use genre() instead of history().is_empty() because a loaded game
+        // might have empty history (new character) but will have a genre set.
+        if !self.settings.open && !self.main_menu.open && self.state.genre().is_empty() {
             self.main_menu.open = true;
         }
     }

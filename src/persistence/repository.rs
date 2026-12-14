@@ -86,9 +86,6 @@ impl SaveRepository for InMemorySaveRepository {
             .named_saves
             .lock()
             .map_err(|error| SaveError::Io(error.to_string()))?;
-        if saves.contains_key(name) {
-            return Err(SaveError::AlreadyExists(name.to_string()));
-        }
         saves.insert(name.to_string(), json);
         Ok(())
     }

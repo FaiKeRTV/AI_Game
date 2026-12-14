@@ -77,15 +77,16 @@ impl SaveRepository for FsSaveRepository {
         std::fs::create_dir_all(&self.dir).map_err(|error| SaveError::Io(error.to_string()))?;
 
         let path = self.named_path(name);
-        if path.exists() {
-            return Err(SaveError::AlreadyExists(name.to_string()));
-        }
-
         let json = serde_json::to_string_pretty(state)
             .map_err(|error| SaveError::Json(error.to_string()))?;
 
         let temp = path.with_extension("json.tmp");
         std::fs::write(&temp, json).map_err(|error| SaveError::Io(error.to_string()))?;
+
+        // Windows не переименовывает поверх существующего файла.
+        if path.exists() {
+            std::fs::remove_file(&path).map_err(|error| SaveError::Io(error.to_string()))?;
+        }
         std::fs::rename(&temp, &path).map_err(|error| SaveError::Io(error.to_string()))
     }
 
