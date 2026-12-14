@@ -11,6 +11,7 @@ pub mod focus;
 pub mod intent_parser;
 pub mod log;
 pub mod markers;
+pub mod music;
 pub mod panels;
 pub mod reply_processor;
 pub mod services;
@@ -20,4 +21,5 @@ pub mod theme;
 pub mod toast;
 
 pub use app::AiGameApp;
+pub use music::MusicManager;
 pub use services::XpService;

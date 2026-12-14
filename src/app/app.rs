@@ -15,6 +15,7 @@ use crate::ai::{
 use crate::app::autosave::Autosave;
 use crate::app::demo;
 use crate::app::log::NarrativeLog;
+use crate::app::music::MusicManager;
 use crate::app::panels::codex::CodexState;
 use crate::app::panels::combat::CombatState;
 use crate::app::panels::input::{InputAction, InputState};
@@ -88,6 +89,8 @@ pub struct AiGameApp {
     pending_time_minutes: u64,
     /// Время запуска генерации мира для таймаута.
     world_gen_started: Option<std::time::Instant>,
+    /// Менеджер фоновой музыки.
+    music: Option<MusicManager>,
 }
 
 impl AiGameApp {
@@ -122,6 +125,14 @@ impl AiGameApp {
         }
         let master = build_master(&config);
         let autosave = Autosave::fs(&paths);
+
+        // Инициализация музыки
+        let music = MusicManager::new(paths.saves_dir().parent().unwrap_or(&paths.saves_dir()).join("Music"))
+            .ok()
+            .and_then(|mut m| {
+                m.play_menu_music();
+                Some(m)
+            });
 
         // Check if there's a save to show "Continue" button
         let has_save = autosave.load().is_some();
@@ -168,6 +179,7 @@ impl AiGameApp {
             pending_time_minutes: 0,
             world_gen_started: None,
             main_menu: MainMenuState::new(has_save),
+            music,
         }
     }
 
@@ -942,6 +954,26 @@ impl eframe::App for AiGameApp {
         self.pump_world(ctx);
         self.pump_combat(ctx);
 
+        // Управление музыкой: меню vs игра
+        let in_gameplay = !self.state.genre().is_empty();
+        let menu_open = self.main_menu.open;
+        
+        if let Some(music) = &mut self.music {
+            if menu_open && in_gameplay {
+                // Меню открыто во время игры — играем меню
+                music.play_menu_music();
+            } else if in_gameplay && !menu_open {
+                // Играем в игре — играем игровую музыку
+                music.play_game_music();
+            } else if menu_open && !in_gameplay {
+                // Главное меню при запуске — играем меню
+                music.play_menu_music();
+            } else {
+                // Нет игры и нет меню — не должно случиться, но на всякий случай
+                music.play_menu_music();
+            }
+        }
+
         // ESC key: toggle main menu during gameplay (not at startup)
         // Check if we're in gameplay mode (game has started - genre is set)
         let in_gameplay = !self.state.genre().is_empty();
@@ -1607,6 +1639,7 @@ mod tests {
             main_menu: MainMenuState::new(false),
             suggestions: Vec::new(),
             world_gen_started: None,
+            music: None,
             autosave: Autosave::new(
                 Box::new(crate::persistence::InMemorySaveRepository::new()),
             ),

@@ -25,6 +25,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 directories = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rodio = { version = "0.20", features = ["mp3"] }
 
 # Зависимости зафиксированы в фазе 0 и подключаются позже:
 # reqwest/tokio/anyhow — фаза 4, rand/uuid — фазы 1–2.
